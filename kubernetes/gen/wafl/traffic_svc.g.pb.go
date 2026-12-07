@@ -560,90 +560,6 @@ func (x *TrafficFilter) GetApp() *AppRef {
 	return nil
 }
 
-type TrafficReportRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ref           *TrafficRef            `protobuf:"bytes,1,opt,name=ref" json:"ref,omitempty"`
-	Sequence      uint64                 `protobuf:"varint,2,opt,name=sequence" json:"sequence,omitempty"`
-	Active        uint32                 `protobuf:"varint,3,opt,name=active" json:"active,omitempty"`
-	Started       uint64                 `protobuf:"varint,4,opt,name=started" json:"started,omitempty"`
-	BusyMs        uint64                 `protobuf:"varint,5,opt,name=busy_ms,json=busyMs" json:"busy_ms,omitempty"`
-	Closed        bool                   `protobuf:"varint,6,opt,name=closed" json:"closed,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *TrafficReportRequest) Reset() {
-	*x = TrafficReportRequest{}
-	mi := &file_wafl_traffic_svc_g_proto_msgTypes[7]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *TrafficReportRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*TrafficReportRequest) ProtoMessage() {}
-
-func (x *TrafficReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wafl_traffic_svc_g_proto_msgTypes[7]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use TrafficReportRequest.ProtoReflect.Descriptor instead.
-func (*TrafficReportRequest) Descriptor() ([]byte, []int) {
-	return file_wafl_traffic_svc_g_proto_rawDescGZIP(), []int{7}
-}
-
-func (x *TrafficReportRequest) GetRef() *TrafficRef {
-	if x != nil {
-		return x.Ref
-	}
-	return nil
-}
-
-func (x *TrafficReportRequest) GetSequence() uint64 {
-	if x != nil {
-		return x.Sequence
-	}
-	return 0
-}
-
-func (x *TrafficReportRequest) GetActive() uint32 {
-	if x != nil {
-		return x.Active
-	}
-	return 0
-}
-
-func (x *TrafficReportRequest) GetStarted() uint64 {
-	if x != nil {
-		return x.Started
-	}
-	return 0
-}
-
-func (x *TrafficReportRequest) GetBusyMs() uint64 {
-	if x != nil {
-		return x.BusyMs
-	}
-	return 0
-}
-
-func (x *TrafficReportRequest) GetClosed() bool {
-	if x != nil {
-		return x.Closed
-	}
-	return false
-}
-
 type TrafficCloseRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ref           *TrafficRef            `protobuf:"bytes,1,opt,name=ref" json:"ref,omitempty"`
@@ -654,7 +570,7 @@ type TrafficCloseRequest struct {
 
 func (x *TrafficCloseRequest) Reset() {
 	*x = TrafficCloseRequest{}
-	mi := &file_wafl_traffic_svc_g_proto_msgTypes[8]
+	mi := &file_wafl_traffic_svc_g_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -666,7 +582,7 @@ func (x *TrafficCloseRequest) String() string {
 func (*TrafficCloseRequest) ProtoMessage() {}
 
 func (x *TrafficCloseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wafl_traffic_svc_g_proto_msgTypes[8]
+	mi := &file_wafl_traffic_svc_g_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -679,7 +595,7 @@ func (x *TrafficCloseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrafficCloseRequest.ProtoReflect.Descriptor instead.
 func (*TrafficCloseRequest) Descriptor() ([]byte, []int) {
-	return file_wafl_traffic_svc_g_proto_rawDescGZIP(), []int{8}
+	return file_wafl_traffic_svc_g_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *TrafficCloseRequest) GetRef() *TrafficRef {
@@ -748,22 +664,14 @@ const file_wafl_traffic_svc_g_proto_rawDesc = "" +
 	"\x04next\x18\x02 \x01(\tB\x05\xaa\x01\x02\b\x02R\x04next\"S\n" +
 	"\rTrafficFilter\x12\"\n" +
 	"\x03ref\x18\x01 \x01(\v2\x10.wafl.TrafficRefR\x03ref\x12\x1e\n" +
-	"\x03app\x18\x02 \x01(\v2\f.wafl.AppRefR\x03app\"\xdc\x01\n" +
-	"\x14TrafficReportRequest\x12\"\n" +
-	"\x03ref\x18\x01 \x01(\v2\x10.wafl.TrafficRefR\x03ref\x12!\n" +
-	"\bsequence\x18\x02 \x01(\x04B\x05\xaa\x01\x02\b\x02R\bsequence\x12\x1d\n" +
-	"\x06active\x18\x03 \x01(\rB\x05\xaa\x01\x02\b\x02R\x06active\x12\x1f\n" +
-	"\astarted\x18\x04 \x01(\x04B\x05\xaa\x01\x02\b\x02R\astarted\x12\x1e\n" +
-	"\abusy_ms\x18\x05 \x01(\x04B\x05\xaa\x01\x02\b\x02R\x06busyMs\x12\x1d\n" +
-	"\x06closed\x18\x06 \x01(\bB\x05\xaa\x01\x02\b\x02R\x06closed\"^\n" +
+	"\x03app\x18\x02 \x01(\v2\f.wafl.AppRefR\x03app\"^\n" +
 	"\x13TrafficCloseRequest\x12\"\n" +
 	"\x03ref\x18\x01 \x01(\v2\x10.wafl.TrafficRefR\x03ref\x12#\n" +
-	"\twithdrawn\x18\x02 \x01(\bB\x05\xaa\x01\x02\b\x02R\twithdrawn2\x93\x02\n" +
+	"\twithdrawn\x18\x02 \x01(\bB\x05\xaa\x01\x02\b\x02R\twithdrawn2\xde\x01\n" +
 	"\x0eTrafficService\x12-\n" +
 	"\x03Add\x12\x17.wafl.TrafficAddRequest\x1a\r.wafl.Traffic\x12-\n" +
 	"\x03Get\x12\x17.wafl.TrafficGetRequest\x1a\r.wafl.Traffic\x12;\n" +
-	"\x04List\x12\x18.wafl.TrafficListRequest\x1a\x19.wafl.TrafficListResponse\x123\n" +
-	"\x06Report\x12\x1a.wafl.TrafficReportRequest\x1a\r.wafl.Traffic\x121\n" +
+	"\x04List\x12\x18.wafl.TrafficListRequest\x1a\x19.wafl.TrafficListResponse\x121\n" +
 	"\x05Close\x12\x19.wafl.TrafficCloseRequest\x1a\r.wafl.TrafficB%Z#github.com/lesomnus/wafl/proto/waflb\beditionsp\xe8\a"
 
 var (
@@ -778,55 +686,51 @@ func file_wafl_traffic_svc_g_proto_rawDescGZIP() []byte {
 	return file_wafl_traffic_svc_g_proto_rawDescData
 }
 
-var file_wafl_traffic_svc_g_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_wafl_traffic_svc_g_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_wafl_traffic_svc_g_proto_goTypes = []any{
-	(*TrafficAddRequest)(nil),    // 0: wafl.TrafficAddRequest
-	(*TrafficGetRequest)(nil),    // 1: wafl.TrafficGetRequest
-	(*TrafficRef)(nil),           // 2: wafl.TrafficRef
-	(*TrafficSelect)(nil),        // 3: wafl.TrafficSelect
-	(*TrafficListRequest)(nil),   // 4: wafl.TrafficListRequest
-	(*TrafficListResponse)(nil),  // 5: wafl.TrafficListResponse
-	(*TrafficFilter)(nil),        // 6: wafl.TrafficFilter
-	(*TrafficReportRequest)(nil), // 7: wafl.TrafficReportRequest
-	(*TrafficCloseRequest)(nil),  // 8: wafl.TrafficCloseRequest
-	(*TenantRef)(nil),            // 9: wafl.TenantRef
-	(*AppRef)(nil),               // 10: wafl.AppRef
-	(*PlacementRef)(nil),         // 11: wafl.PlacementRef
-	(*TenantSelect)(nil),         // 12: wafl.TenantSelect
-	(*AppSelect)(nil),            // 13: wafl.AppSelect
-	(*PlacementSelect)(nil),      // 14: wafl.PlacementSelect
-	(*Traffic)(nil),              // 15: wafl.Traffic
+	(*TrafficAddRequest)(nil),   // 0: wafl.TrafficAddRequest
+	(*TrafficGetRequest)(nil),   // 1: wafl.TrafficGetRequest
+	(*TrafficRef)(nil),          // 2: wafl.TrafficRef
+	(*TrafficSelect)(nil),       // 3: wafl.TrafficSelect
+	(*TrafficListRequest)(nil),  // 4: wafl.TrafficListRequest
+	(*TrafficListResponse)(nil), // 5: wafl.TrafficListResponse
+	(*TrafficFilter)(nil),       // 6: wafl.TrafficFilter
+	(*TrafficCloseRequest)(nil), // 7: wafl.TrafficCloseRequest
+	(*TenantRef)(nil),           // 8: wafl.TenantRef
+	(*AppRef)(nil),              // 9: wafl.AppRef
+	(*PlacementRef)(nil),        // 10: wafl.PlacementRef
+	(*TenantSelect)(nil),        // 11: wafl.TenantSelect
+	(*AppSelect)(nil),           // 12: wafl.AppSelect
+	(*PlacementSelect)(nil),     // 13: wafl.PlacementSelect
+	(*Traffic)(nil),             // 14: wafl.Traffic
 }
 var file_wafl_traffic_svc_g_proto_depIdxs = []int32{
-	9,  // 0: wafl.TrafficAddRequest.tenant:type_name -> wafl.TenantRef
-	10, // 1: wafl.TrafficAddRequest.app:type_name -> wafl.AppRef
-	11, // 2: wafl.TrafficAddRequest.placement:type_name -> wafl.PlacementRef
+	8,  // 0: wafl.TrafficAddRequest.tenant:type_name -> wafl.TenantRef
+	9,  // 1: wafl.TrafficAddRequest.app:type_name -> wafl.AppRef
+	10, // 2: wafl.TrafficAddRequest.placement:type_name -> wafl.PlacementRef
 	2,  // 3: wafl.TrafficGetRequest.ref:type_name -> wafl.TrafficRef
 	3,  // 4: wafl.TrafficGetRequest.select:type_name -> wafl.TrafficSelect
-	12, // 5: wafl.TrafficSelect.tenant:type_name -> wafl.TenantSelect
-	13, // 6: wafl.TrafficSelect.app:type_name -> wafl.AppSelect
-	14, // 7: wafl.TrafficSelect.placement:type_name -> wafl.PlacementSelect
+	11, // 5: wafl.TrafficSelect.tenant:type_name -> wafl.TenantSelect
+	12, // 6: wafl.TrafficSelect.app:type_name -> wafl.AppSelect
+	13, // 7: wafl.TrafficSelect.placement:type_name -> wafl.PlacementSelect
 	6,  // 8: wafl.TrafficListRequest.filters:type_name -> wafl.TrafficFilter
-	15, // 9: wafl.TrafficListResponse.items:type_name -> wafl.Traffic
+	14, // 9: wafl.TrafficListResponse.items:type_name -> wafl.Traffic
 	2,  // 10: wafl.TrafficFilter.ref:type_name -> wafl.TrafficRef
-	10, // 11: wafl.TrafficFilter.app:type_name -> wafl.AppRef
-	2,  // 12: wafl.TrafficReportRequest.ref:type_name -> wafl.TrafficRef
-	2,  // 13: wafl.TrafficCloseRequest.ref:type_name -> wafl.TrafficRef
-	0,  // 14: wafl.TrafficService.Add:input_type -> wafl.TrafficAddRequest
-	1,  // 15: wafl.TrafficService.Get:input_type -> wafl.TrafficGetRequest
-	4,  // 16: wafl.TrafficService.List:input_type -> wafl.TrafficListRequest
-	7,  // 17: wafl.TrafficService.Report:input_type -> wafl.TrafficReportRequest
-	8,  // 18: wafl.TrafficService.Close:input_type -> wafl.TrafficCloseRequest
-	15, // 19: wafl.TrafficService.Add:output_type -> wafl.Traffic
-	15, // 20: wafl.TrafficService.Get:output_type -> wafl.Traffic
-	5,  // 21: wafl.TrafficService.List:output_type -> wafl.TrafficListResponse
-	15, // 22: wafl.TrafficService.Report:output_type -> wafl.Traffic
-	15, // 23: wafl.TrafficService.Close:output_type -> wafl.Traffic
-	19, // [19:24] is the sub-list for method output_type
-	14, // [14:19] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	9,  // 11: wafl.TrafficFilter.app:type_name -> wafl.AppRef
+	2,  // 12: wafl.TrafficCloseRequest.ref:type_name -> wafl.TrafficRef
+	0,  // 13: wafl.TrafficService.Add:input_type -> wafl.TrafficAddRequest
+	1,  // 14: wafl.TrafficService.Get:input_type -> wafl.TrafficGetRequest
+	4,  // 15: wafl.TrafficService.List:input_type -> wafl.TrafficListRequest
+	7,  // 16: wafl.TrafficService.Close:input_type -> wafl.TrafficCloseRequest
+	14, // 17: wafl.TrafficService.Add:output_type -> wafl.Traffic
+	14, // 18: wafl.TrafficService.Get:output_type -> wafl.Traffic
+	5,  // 19: wafl.TrafficService.List:output_type -> wafl.TrafficListResponse
+	14, // 20: wafl.TrafficService.Close:output_type -> wafl.Traffic
+	17, // [17:21] is the sub-list for method output_type
+	13, // [13:17] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_wafl_traffic_svc_g_proto_init() }
@@ -847,7 +751,7 @@ func file_wafl_traffic_svc_g_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_wafl_traffic_svc_g_proto_rawDesc), len(file_wafl_traffic_svc_g_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

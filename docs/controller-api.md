@@ -85,7 +85,7 @@ App의 CRUD는 entity 선언에서 생성한 `AppService.Add/Get/List/Patch/Appl
 
 `wafl-revision` metadata로 `Patch/Apply/Erase`를 조건부 실행할 수 있습니다. CLI의 merge-style YAML patch는 Get으로 읽은 버전을 함께 보내므로 동시 수정 내용을 덮어쓰지 않습니다. 충돌하면 다시 읽어 수정합니다. 예를 들어 `replicas: 0`, `scaling: null`, `secrets: []`도 명시적으로 전달합니다.
 
-Traffic 조회와 운영 회수는 기존 `TrafficService.List/Close`를 사용합니다. `wafl traffic close ID --withdrawn`은 관측자와 그 연결들이 실제로 종료됐다는 운영자의 확인을 전달합니다. 관측을 소유한 프록시 Pod가 API에 남아 있으면(종료 중이어도) `failed_precondition`으로 거절합니다. 그 프록시는 스스로 관측을 닫습니다. 멈춘 프록시의 관측은 그 프록시 Pod를 지워서 풉니다. owner가 없는 이전 관측만 이 명령으로 닫습니다. 관측 기록 이름을 알아야 할 필요가 없습니다. `TrafficService.Get/List`의 `Traffic`은 생명주기(`draining`, `closed`)만 담고 부하 카운터는 없습니다. 부하는 controller의 [`/metrics`](controller.md#메트릭)에 있습니다.
+Traffic 조회와 운영 회수는 기존 `TrafficService.List/Close`를 사용합니다. `wafl traffic close ID --withdrawn`은 관측자와 그 연결들이 실제로 종료됐다는 운영자의 확인을 전달합니다. 관측을 소유한 프록시 Pod가 API에 남아 있으면(종료 중이어도) `failed_precondition`으로 거절합니다. 그 프록시는 스스로 관측을 닫습니다. 멈춘 프록시의 관측은 그 프록시 Pod를 지워서 풉니다. 이 명령은 owner Pod가 사라졌는데 아직 수거되지 않은 관측에만 쓸모가 있습니다. 관측 기록 이름을 알아야 할 필요가 없습니다. `TrafficService.Get/List`의 `Traffic`은 생명주기(`draining`, `closed`)만 담고 부하 카운터는 없습니다. 부하는 controller의 [`/metrics`](controller.md#메트릭)에 있습니다.
 
 ## 파일과 Secret
 

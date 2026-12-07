@@ -63,8 +63,9 @@ func TestProxyRoutingAndWake(t *testing.T) {
 	if err != nil || *current.Spec.Replicas != 1 {
 		t.Fatal("Wake must request one execution", current, err)
 	}
-	closed, err := traffic.Report(ctx, connect.NewRequest(&wf.TrafficReportRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: id}}, Sequence: 1, Started: 1, Closed: true}))
-	if err != nil || !closed.Msg.Closed {
+	// The leader records the closure it reads from the proxy.
+	closed, err := traffic.update(ctx, id, nil, closeRecord)
+	if err != nil || !closed.value.Closed {
 		t.Fatal("waiting close", closed, err)
 	}
 	delete(a.Object["spec"].(map[string]any), "scaling")

@@ -39,8 +39,6 @@ const (
 	TrafficServiceGetProcedure = "/wafl.TrafficService/Get"
 	// TrafficServiceListProcedure is the fully-qualified name of the TrafficService's List RPC.
 	TrafficServiceListProcedure = "/wafl.TrafficService/List"
-	// TrafficServiceReportProcedure is the fully-qualified name of the TrafficService's Report RPC.
-	TrafficServiceReportProcedure = "/wafl.TrafficService/Report"
 	// TrafficServiceCloseProcedure is the fully-qualified name of the TrafficService's Close RPC.
 	TrafficServiceCloseProcedure = "/wafl.TrafficService/Close"
 )
@@ -50,7 +48,6 @@ type TrafficServiceClient interface {
 	Add(context.Context, *connect.Request[wafl.TrafficAddRequest]) (*connect.Response[wafl.Traffic], error)
 	Get(context.Context, *connect.Request[wafl.TrafficGetRequest]) (*connect.Response[wafl.Traffic], error)
 	List(context.Context, *connect.Request[wafl.TrafficListRequest]) (*connect.Response[wafl.TrafficListResponse], error)
-	Report(context.Context, *connect.Request[wafl.TrafficReportRequest]) (*connect.Response[wafl.Traffic], error)
 	Close(context.Context, *connect.Request[wafl.TrafficCloseRequest]) (*connect.Response[wafl.Traffic], error)
 }
 
@@ -83,12 +80,6 @@ func NewTrafficServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(trafficServiceMethods.ByName("List")),
 			connect.WithClientOptions(opts...),
 		),
-		report: connect.NewClient[wafl.TrafficReportRequest, wafl.Traffic](
-			httpClient,
-			baseURL+TrafficServiceReportProcedure,
-			connect.WithSchema(trafficServiceMethods.ByName("Report")),
-			connect.WithClientOptions(opts...),
-		),
 		close: connect.NewClient[wafl.TrafficCloseRequest, wafl.Traffic](
 			httpClient,
 			baseURL+TrafficServiceCloseProcedure,
@@ -100,11 +91,10 @@ func NewTrafficServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 
 // trafficServiceClient implements TrafficServiceClient.
 type trafficServiceClient struct {
-	add    *connect.Client[wafl.TrafficAddRequest, wafl.Traffic]
-	get    *connect.Client[wafl.TrafficGetRequest, wafl.Traffic]
-	list   *connect.Client[wafl.TrafficListRequest, wafl.TrafficListResponse]
-	report *connect.Client[wafl.TrafficReportRequest, wafl.Traffic]
-	close  *connect.Client[wafl.TrafficCloseRequest, wafl.Traffic]
+	add   *connect.Client[wafl.TrafficAddRequest, wafl.Traffic]
+	get   *connect.Client[wafl.TrafficGetRequest, wafl.Traffic]
+	list  *connect.Client[wafl.TrafficListRequest, wafl.TrafficListResponse]
+	close *connect.Client[wafl.TrafficCloseRequest, wafl.Traffic]
 }
 
 // Add calls wafl.TrafficService.Add.
@@ -122,11 +112,6 @@ func (c *trafficServiceClient) List(ctx context.Context, req *connect.Request[wa
 	return c.list.CallUnary(ctx, req)
 }
 
-// Report calls wafl.TrafficService.Report.
-func (c *trafficServiceClient) Report(ctx context.Context, req *connect.Request[wafl.TrafficReportRequest]) (*connect.Response[wafl.Traffic], error) {
-	return c.report.CallUnary(ctx, req)
-}
-
 // Close calls wafl.TrafficService.Close.
 func (c *trafficServiceClient) Close(ctx context.Context, req *connect.Request[wafl.TrafficCloseRequest]) (*connect.Response[wafl.Traffic], error) {
 	return c.close.CallUnary(ctx, req)
@@ -137,7 +122,6 @@ type TrafficServiceHandler interface {
 	Add(context.Context, *connect.Request[wafl.TrafficAddRequest]) (*connect.Response[wafl.Traffic], error)
 	Get(context.Context, *connect.Request[wafl.TrafficGetRequest]) (*connect.Response[wafl.Traffic], error)
 	List(context.Context, *connect.Request[wafl.TrafficListRequest]) (*connect.Response[wafl.TrafficListResponse], error)
-	Report(context.Context, *connect.Request[wafl.TrafficReportRequest]) (*connect.Response[wafl.Traffic], error)
 	Close(context.Context, *connect.Request[wafl.TrafficCloseRequest]) (*connect.Response[wafl.Traffic], error)
 }
 
@@ -166,12 +150,6 @@ func NewTrafficServiceHandler(svc TrafficServiceHandler, opts ...connect.Handler
 		connect.WithSchema(trafficServiceMethods.ByName("List")),
 		connect.WithHandlerOptions(opts...),
 	)
-	trafficServiceReportHandler := connect.NewUnaryHandler(
-		TrafficServiceReportProcedure,
-		svc.Report,
-		connect.WithSchema(trafficServiceMethods.ByName("Report")),
-		connect.WithHandlerOptions(opts...),
-	)
 	trafficServiceCloseHandler := connect.NewUnaryHandler(
 		TrafficServiceCloseProcedure,
 		svc.Close,
@@ -186,8 +164,6 @@ func NewTrafficServiceHandler(svc TrafficServiceHandler, opts ...connect.Handler
 			trafficServiceGetHandler.ServeHTTP(w, r)
 		case TrafficServiceListProcedure:
 			trafficServiceListHandler.ServeHTTP(w, r)
-		case TrafficServiceReportProcedure:
-			trafficServiceReportHandler.ServeHTTP(w, r)
 		case TrafficServiceCloseProcedure:
 			trafficServiceCloseHandler.ServeHTTP(w, r)
 		default:
@@ -209,10 +185,6 @@ func (UnimplementedTrafficServiceHandler) Get(context.Context, *connect.Request[
 
 func (UnimplementedTrafficServiceHandler) List(context.Context, *connect.Request[wafl.TrafficListRequest]) (*connect.Response[wafl.TrafficListResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("wafl.TrafficService.List is not implemented"))
-}
-
-func (UnimplementedTrafficServiceHandler) Report(context.Context, *connect.Request[wafl.TrafficReportRequest]) (*connect.Response[wafl.Traffic], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("wafl.TrafficService.Report is not implemented"))
 }
 
 func (UnimplementedTrafficServiceHandler) Close(context.Context, *connect.Request[wafl.TrafficCloseRequest]) (*connect.Response[wafl.Traffic], error) {

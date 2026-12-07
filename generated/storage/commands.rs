@@ -935,22 +935,6 @@ async fn dispatch(
                 .await?;
             emit(serde_json::to_value(res.into_owned())?)?;
         }
-        ("wafl.Traffic", "Report") => {
-            let res = call_unary::<
-                _,
-                proto::r#wafl::r#TrafficReportRequest,
-                <proto::r#wafl::r#Traffic as buffa::HasMessageView>::View<'static>,
-            >(
-                    client,
-                    config,
-                    "wafl.TrafficService",
-                    "Report",
-                    serde_json::from_value(request)?,
-                    Default::default(),
-                )
-                .await?;
-            emit(serde_json::to_value(res.into_owned())?)?;
-        }
         _ => return Err("unsupported command".into()),
     }
     Ok(())

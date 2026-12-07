@@ -45,7 +45,6 @@ HTTP/1 keep-alive와 HTTP/2 연결 풀을 사용합니다. 풀이 다른 실행 
 
 ```json
 {
-  "version": 2,
   "session": "6f1c0a2e-3d4b-4c5d-8e9f-0a1b2c3d4e5f",
   "observers": [
     {
@@ -74,7 +73,6 @@ HTTP/1 keep-alive와 HTTP/2 연결 풀을 사용합니다. 풀이 다른 실행 
 }
 ```
 
-- `version`: 응답 형식입니다. 2부터 기동 gate를 나열하고, 끝난 gate를 5초 동안 남겨 둡니다.
 - `session`: 프록시 프로세스마다 새로 만드는 UUID입니다. 재시작하면 바뀌고 모든 카운터가 0부터 다시 시작합니다. 소비자는 (`session`, observer `id`)를 시계열 키로 쓰고, 증가량은 같은 키 안에서만 계산합니다. 관측 등록(`TrafficService.Add`)의 `session`은 지금처럼 gate마다 따로 만들며 이 값과 다릅니다.
 - `observers`: 등록을 마친 gate입니다. 실행별 gate에는 `placement`가 있고, App의 cold-start 대기 요청이 함께 쓰는 기동 gate에는 없습니다. `id`는 `TrafficService.Add`의 Traffic ID, `placement.id`·`app.id`는 base64 ID, `tenant`는 라우팅의 tenant입니다. `active`는 지금 전달 중인 요청·연결 수(기동 gate는 대기 요청이 있는 동안 1), `started`는 시작한 수, `busyMs`는 읽는 시점까지 `active`를 적분한 값입니다. 64비트 값은 문자열입니다. `closed`이고 `active`가 0인 gate는 끝난 것이며 다시 열리지 않습니다. 끝난 gate는 5초 동안 목록에 남은 뒤 빠지고, 그때 관측 gate 상한(4096개)에서도 빠집니다. controller의 확인을 기다리지 않습니다.
 - `apps`: App별 cold-start 대기 **요청** 수입니다(기동 gate 수가 아님). 대기 요청이 없는 App은 나오지 않습니다.
@@ -99,7 +97,7 @@ spec:
       ports: [{port: control}]
 ```
 
-leader controller가 이 응답을 1초마다 읽어 증감을 평가합니다([부하 수집](controller.md#부하-수집)). 프록시는 등록 뒤 controller에 아무것도 보내지 않습니다(`TrafficService.Report`를 쓰지 않습니다). 그래서 controller에서 이 포트로 가는 연결이 막히면 이 프록시의 관측은 닫히지 않고, 그 실행은 회수되지 않으며 App은 줄어들지 않습니다. 읽은 부하는 controller의 [`/metrics`](controller.md#메트릭)로 볼 수 있습니다.
+leader controller가 이 응답을 1초마다 읽어 증감을 평가합니다([부하 수집](controller.md#부하-수집)). 프록시는 등록 뒤 controller에 아무것도 보내지 않습니다. 그래서 controller에서 이 포트로 가는 연결이 막히면 이 프록시의 관측은 닫히지 않고, 그 실행은 회수되지 않으며 App은 줄어들지 않습니다. 읽은 부하는 controller의 [`/metrics`](controller.md#메트릭)로 볼 수 있습니다.
 
 ## 종료와 장애
 

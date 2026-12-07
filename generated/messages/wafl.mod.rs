@@ -261,7 +261,6 @@ pub mod __buffa {
         reg.register_json_any(super::__TRAFFIC_LIST_REQUEST_JSON_ANY);
         reg.register_json_any(super::__TRAFFIC_LIST_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__TRAFFIC_FILTER_JSON_ANY);
-        reg.register_json_any(super::__TRAFFIC_REPORT_REQUEST_JSON_ANY);
         reg.register_json_any(super::__TRAFFIC_CLOSE_REQUEST_JSON_ANY);
     }
 }
@@ -821,10 +820,6 @@ pub use self::__buffa::view::TrafficListResponseOwnedView;
 pub use self::__buffa::view::TrafficFilterView;
 #[doc(inline)]
 pub use self::__buffa::view::TrafficFilterOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::TrafficReportRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::TrafficReportRequestOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TrafficCloseRequestView;
 #[doc(inline)]

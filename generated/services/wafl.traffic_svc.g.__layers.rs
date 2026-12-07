@@ -42,23 +42,6 @@ pub trait TrafficServiceLayer<N: TrafficService>: Send + Sync + 'static {
     > + Send {
         next.list(ctx, request)
     }
-    fn report<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<
-            '_,
-            crate::proto::wafl::TrafficReportRequest,
-        >,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::wafl::Traffic,
-            > + Send + use<'a, Self, N>,
-        >,
-    > + Send {
-        next.report(ctx, request)
-    }
     fn close<'a>(
         &'a self,
         next: &'a N,
@@ -121,22 +104,6 @@ for TrafficServiceOverlay<N, L> {
         >,
     > + Send {
         self.layer.list(&self.next, ctx, request)
-    }
-    fn report<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<
-            '_,
-            crate::proto::wafl::TrafficReportRequest,
-        >,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::wafl::Traffic,
-            > + Send + use<'a, N, L>,
-        >,
-    > + Send {
-        self.layer.report(&self.next, ctx, request)
     }
     fn close<'a>(
         &'a self,
@@ -202,25 +169,6 @@ impl TrafficService for TrafficServiceUnimplemented {
             Err(
                 ::connectrpc::ConnectError::unimplemented(
                     concat!(stringify!(TrafficService), ".", stringify!(list)),
-                ),
-            )
-        }
-    }
-    fn report<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<
-            '_,
-            crate::proto::wafl::TrafficReportRequest,
-        >,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<crate::proto::wafl::Traffic>,
-    > + Send {
-        let _ = (ctx, request);
-        async {
-            Err(
-                ::connectrpc::ConnectError::unimplemented(
-                    concat!(stringify!(TrafficService), ".", stringify!(report)),
                 ),
             )
         }

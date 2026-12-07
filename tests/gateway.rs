@@ -40,8 +40,6 @@ struct Mock {
     available: AtomicBool,
     wakes: AtomicUsize,
     calls: AtomicUsize,
-    /// Report calls; a proxy no longer sends any.
-    reports: AtomicUsize,
     /// App whose waiting registrations are refused as a full activation queue.
     refused: Option<Vec<u8>>,
 }
@@ -110,9 +108,6 @@ async fn traffic(
     let Some(record) = records.get_mut(key) else {
         return (StatusCode::NOT_FOUND, Json(json!({})));
     };
-    if method == "Report" {
-        s.reports.fetch_add(1, Ordering::SeqCst);
-    }
     (StatusCode::OK, Json(record.clone()))
 }
 fn free() -> SocketAddr {
@@ -138,8 +133,7 @@ async fn stats(client: &reqwest::Client, control: SocketAddr) -> Value {
     // Identifiers and counters only: no manifests, env or Secrets.
     let mut keys: Vec<_> = stats.as_object().unwrap().keys().cloned().collect();
     keys.sort();
-    assert_eq!(keys, ["apps", "observers", "session", "version"]);
-    assert_eq!(stats["version"], 2);
+    assert_eq!(keys, ["apps", "observers", "session"]);
     for observer in stats["observers"].as_array().unwrap() {
         let mut keys: Vec<_> = observer.as_object().unwrap().keys().cloned().collect();
         keys.sort();
@@ -257,7 +251,6 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
         available: AtomicBool::new(true),
         wakes: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
-        reports: AtomicUsize::new(0),
         refused: None,
     });
     let backend_state = s.clone();
@@ -662,7 +655,6 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
         held.await.unwrap().is_err(),
         "overdue HTTP stream survived proxy drain"
     );
-    assert_eq!(s.reports.load(Ordering::SeqCst), 0, "the proxy sent Report");
 }
 
 fn send(
@@ -738,7 +730,6 @@ async fn cold_start_burst_shares_one_waiting_observer() {
         available: AtomicBool::new(true),
         wakes: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
-        reports: AtomicUsize::new(0),
         refused: Some(refused.clone()),
     });
     let control = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -897,5 +888,4 @@ async fn cold_start_burst_shares_one_waiting_observer() {
     .await;
     // Final gates leave the listing after the linger, without any answer.
     until(async || gates(&burst).await.is_empty()).await;
-    assert_eq!(s.reports.load(Ordering::SeqCst), 0, "the proxy sent Report");
 }

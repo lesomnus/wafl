@@ -188,11 +188,6 @@ func (s *suite) tcp(t *testing.T) {
 				t.Fatal("Observer closed while its stream is open")
 			}
 		}
-		// No traffic record is kept in a ConfigMap.
-		legacy, err := s.c.Kube.CoreV1().ConfigMaps("wafl-system").List(s.ctx, meta.ListOptions{LabelSelector: platform.Kind + "=traffic"})
-		if err != nil || len(legacy.Items) != 0 {
-			t.Fatal("traffic ConfigMaps exist", err)
-		}
 		current, err := tcpConnect(address(0), "new:8080\n")
 		if err != nil {
 			t.Fatal(err)

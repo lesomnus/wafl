@@ -197,7 +197,6 @@ func observer() object {
 		}}
 	status := object{"type": "object", "properties": object{
 		"draining": object{"type": "boolean"}, "closed": object{"type": "boolean"}, "closedAt": count(),
-		"sequence": count(), "active": count(), "started": count(), "busyMs": count(), "dateSeen": count(),
 	}}
 	return object{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": object{"name": "observers.wafl.opt.td"}, "spec": object{
 		"group": "wafl.opt.td", "scope": "Namespaced", "names": object{"kind": "Observer", "plural": "observers", "singular": "observer", "shortNames": []string{"wobs"}},

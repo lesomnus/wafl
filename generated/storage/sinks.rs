@@ -1202,26 +1202,6 @@ impl<
             call.unary::<crate::proto::r#wafl::r#TrafficListResponse, _>(reply)
         }
     }
-    fn report<'a>(
-        &'a self,
-        next: &'a N,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<
-            '_,
-            crate::proto::wafl::TrafficReportRequest,
-        >,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<crate::proto::wafl::Traffic> + Send + use<'a, N>,
-        >,
-    > + Send {
-        async move {
-            let mut call = self.enter("/wafl.TrafficService/Report", ctx)?;
-            call.receive(request.bytes())?;
-            let reply = next.report(call.ctx.clone(), request).await;
-            call.unary::<crate::proto::r#wafl::r#Traffic, _>(reply)
-        }
-    }
     fn close<'a>(
         &'a self,
         next: &'a N,
@@ -6314,68 +6294,6 @@ mod sink_wafl_traffic {
                 Ok(response)
             }
         }
-        fn report<'a>(
-            &'a self,
-            next: &'a N,
-            ctx: ::connectrpc::RequestContext,
-            request: ::connectrpc::ServiceRequest<
-                '_,
-                crate::proto::wafl::TrafficReportRequest,
-            >,
-        ) -> impl ::std::future::Future<
-            Output = ::connectrpc::ServiceResult<
-                impl ::connectrpc::Encodable<
-                    crate::proto::wafl::Traffic,
-                > + Send + use<'a, N>,
-            >,
-        > + Send {
-            async move {
-                let ctx = Database::presence_request(
-                    ctx,
-                    || request.to_owned_message(),
-                )?;
-                let mut ctx = ctx;
-                let attempt = crate::transport::access::Attempt::start(
-                    &mut ctx,
-                    "wafl.TrafficReportRequest",
-                    "wafl.Traffic",
-                    "/wafl.TrafficService/Report",
-                    false,
-                    || {
-                        serde_json::to_value(request.to_owned_message())
-                            .map_err(|_| connectrpc::ConnectError::invalid_argument(
-                                "invalid access request",
-                            ))
-                    },
-                )?;
-                let ctx = match self
-                    .db
-                    .authorize(
-                        ctx,
-                        "wafl.Traffic",
-                        "Report",
-                        self.public.contains(&"/wafl.TrafficService/Report"),
-                        false,
-                        false,
-                    )
-                    .await
-                {
-                    Ok(c) => c,
-                    Err(e) => return Err(attempt.failed(&self.db, e).await),
-                };
-                let response = match next.report(ctx.clone(), request).await {
-                    Ok(v) => v,
-                    Err(e) => return Err(attempt.failed(&self.db, e).await),
-                };
-                attempt
-                    .output::<
-                        crate::proto::r#wafl::r#Traffic,
-                        _,
-                    >(&self.db, &response.body)
-                    .await?;
-                Ok(response)
-            }
-        }
         fn close<'a>(
             &'a self,
             next: &'a N,
@@ -6535,39 +6453,6 @@ mod sink_wafl_traffic {
                     )
                     .await?;
                 let result = next.list(ctx, request).await;
-                if let Some(guard) = guard {
-                    guard.finish(result.is_ok()).await?;
-                }
-                result
-            }
-        }
-        fn report<'a>(
-            &'a self,
-            next: &'a N,
-            ctx: ::connectrpc::RequestContext,
-            request: ::connectrpc::ServiceRequest<
-                '_,
-                crate::proto::wafl::TrafficReportRequest,
-            >,
-        ) -> impl ::std::future::Future<
-            Output = ::connectrpc::ServiceResult<
-                impl ::connectrpc::Encodable<
-                    crate::proto::wafl::Traffic,
-                > + Send + use<'a, N>,
-            >,
-        > + Send {
-            async move {
-                let mut ctx = ctx;
-                let guard = self
-                    .0
-                    .begin_request(
-                        &mut ctx,
-                        "wafl.Traffic",
-                        "Report",
-                        || request.to_owned_message(),
-                    )
-                    .await?;
-                let result = next.report(ctx, request).await;
                 if let Some(guard) = guard {
                     guard.finish(result.is_ok()).await?;
                 }
@@ -7910,27 +7795,6 @@ pub trait TrafficCalls: crate::services::r#wafl::TrafficService {
             .await?;
         let wire = reply.body.encode(connectrpc::CodecFormat::Proto)?;
         crate::proto::r#wafl::r#TrafficListResponse::decode_from_slice(&wire)
-            .map_err(|_| connectrpc::ConnectError::internal(
-                "invalid downstream response",
-            ))
-    }
-    async fn report_owned(
-        &self,
-        ctx: &RequestContext,
-        req: crate::proto::r#wafl::r#TrafficReportRequest,
-    ) -> Result<crate::proto::r#wafl::r#Traffic, ::connectrpc::ConnectError> {
-        use buffa::{Message, HasMessageView};
-        use connectrpc::Encodable;
-        let bytes = req.encode_to_bytes();
-        let view = crate::proto::r#wafl::r#TrafficReportRequest::decode_view(&bytes)
-            .map_err(|_| connectrpc::ConnectError::internal(
-                "invalid downstream request",
-            ))?;
-        let reply = self
-            .report(ctx.clone(), ServiceRequest::from_parts(&view, &bytes))
-            .await?;
-        let wire = reply.body.encode(connectrpc::CodecFormat::Proto)?;
-        crate::proto::r#wafl::r#Traffic::decode_from_slice(&wire)
             .map_err(|_| connectrpc::ConnectError::internal(
                 "invalid downstream response",
             ))

@@ -135,16 +135,6 @@
               },
               "status": {
                 "properties": {
-                  "active": {
-                    "format": "int64",
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "busyMs": {
-                    "format": "int64",
-                    "minimum": 0,
-                    "type": "integer"
-                  },
                   "closed": {
                     "type": "boolean"
                   },
@@ -153,23 +143,8 @@
                     "minimum": 0,
                     "type": "integer"
                   },
-                  "dateSeen": {
-                    "format": "int64",
-                    "minimum": 0,
-                    "type": "integer"
-                  },
                   "draining": {
                     "type": "boolean"
-                  },
-                  "sequence": {
-                    "format": "int64",
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "started": {
-                    "format": "int64",
-                    "minimum": 0,
-                    "type": "integer"
                   }
                 },
                 "type": "object"
