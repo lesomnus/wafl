@@ -56,6 +56,8 @@ controller는 여러 replica로 실행할 수 있습니다. Kubernetes Lease 소
 
 새 reader(`drained`, 기록 회수, 대기 요청 한도, 증감 평가, `TrafficService.Get/List`)는 Observer와 ConfigMap을 함께 읽습니다. 같은 이름의 두 기록은 하나로 합치며, 더 늦은 `sequence`의 카운터를 쓰고 closed·draining은 어느 쪽이든 기록된 것을 따릅니다. Observer가 없는 ConfigMap은 이전 controller가 쓴 기록으로 보고 이전 방식대로 읽고 갱신합니다.
 
+새 프록시가 보내는 Pod 필드는 이전 controller가 모르는 필드라 요청을 해석할 때 버려지고, 등록은 owner 없이 저장됩니다. 프록시 Pod를 확인하지 못한 controller가 `invalid_argument`로 거절하면(예: 프록시 Pod 라벨이 다른 설치) 프록시는 같은 등록을 Pod 필드 없이 한 번 다시 보내 owner 없는 관측으로 등록합니다. 이 판단은 gate마다 새로 하므로 모든 controller가 확인할 수 있게 되면 다음 gate부터 owner가 붙습니다.
+
 그래서 controller, wafl-node, 프록시를 어떤 순서로 올려도 열린 관측이 있는 실행 Pod를 회수하지 않습니다. 단, 새 controller를 올리기 전에 Observer CRD와 아래 RBAC를 먼저 적용해야 합니다. CRD가 없으면 등록이 실패하고 leader의 캐시가 동기화되지 않습니다. 이전 형식 표시는 다음 단계에서 제거합니다.
 
 | 대상 | 필요한 설치 변경 |

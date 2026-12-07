@@ -23,7 +23,7 @@ controller API와 runner의 배정 소켓에 접근할 수 있어야 합니다. 
 - `--threads`: HTTP/TCP 서비스 각각의 worker 수, 기본 2.
 - `--capacity`: 대기 중이거나 처리 중인 HTTP 요청·TCP 연결 합계 상한, 기본 1024.
 - `--drain-seconds`: 정상 종료 때 기존 스트림을 기다리는 시간, 기본 30초.
-- `--pod-name`, `--pod-uid`(환경 변수 `WAFL_POD_NAME`, `WAFL_POD_UID`): Kubernetes에서 이 프록시의 Pod 이름과 UID. 설치 매니페스트가 downward API로 넣습니다. 지정하면 controller가 이 Pod를 관측 기록의 owner로 두어, Pod 객체가 지워질 때 그 관측이 잡고 있던 실행을 회수할 수 있습니다. 둘 다 지정하거나 둘 다 생략합니다.
+- `--pod-name`, `--pod-uid`(환경 변수 `WAFL_POD_NAME`, `WAFL_POD_UID`): Kubernetes에서 이 프록시의 Pod 이름과 UID. 설치 매니페스트가 downward API로 넣습니다. 지정하면 controller가 이 Pod를 관측 기록의 owner로 두어, Pod 객체가 지워질 때 그 관측이 잡고 있던 실행을 회수할 수 있습니다. 둘 다 지정하거나 둘 다 생략합니다. controller가 이 Pod를 확인하지 못해 `invalid_argument`로 거절하면 그 관측은 Pod 필드 없이 다시 등록하고 owner 없이 동작합니다.
 - `--tls-listen`, `--tls-cert`, `--tls-key`: 선택적인 HTTPS/gRPC TLS 리스너. HTTP/2 ALPN을 지원합니다. 인증서 발급·갱신은 cert-manager 등 외부 도구로 관리하고 프록시를 rolling update합니다.
 
 TLS를 종료하는 기존 ingress 뒤에 배치할 수도 있습니다. 일반 TCP의 라우팅 키는 수신 포트이며 payload를 HTTP나 TLS로 해석하지 않습니다. 앱의 서버 선행 응답과 TLS passthrough가 가능합니다. UDP는 아직 지원하지 않습니다.
