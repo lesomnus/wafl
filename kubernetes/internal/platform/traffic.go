@@ -116,6 +116,7 @@ func (t *Traffic) Add(ctx context.Context, r *connect.Request[wf.TrafficAddReque
 	}
 	// Persist registration BEFORE a fresh Pod read. Deletion first stops new
 	// admissions, then lists registrations; neither side can miss an admitted gate.
+	// The read goes to the API: an informer cache may predate the deletion.
 	p, err = t.pod(ctx, cm)
 	if apierrors.IsNotFound(err) || err == nil && !ready(p) {
 		v, err = t.update(ctx, id, func(_ *core.ConfigMap, v *wf.Traffic) error { v.Draining = true; return nil })
@@ -203,6 +204,9 @@ func (t *Traffic) Close(ctx context.Context, r *connect.Request[wf.TrafficCloseR
 	}
 	return connect.NewResponse(v), nil
 }
+
+// Pod deletion waits on this, so it lists the API rather than an informer
+// cache that may not have seen a registration persisted just before.
 func (t *Traffic) drained(ctx context.Context, uid string) (bool, error) {
 	items, e := t.Clients.Kube.CoreV1().ConfigMaps(t.Namespace).List(ctx, meta.ListOptions{LabelSelector: Kind + "=traffic," + PodUID + "=" + uid})
 	if e != nil {

@@ -31,7 +31,8 @@ func TestSecretRotationPinsOldRevision(t *testing.T) {
 	a, s := fixture()
 	s.Secrets = []*wf.Secret{{Env: "PASSWORD", Source: &wf.Secret_SecretKeyRef{SecretKeyRef: &wf.SecretKeyRef{Name: "database", Key: "url"}}}}
 	source := &core.Secret{ObjectMeta: meta.ObjectMeta{Name: "database", Namespace: "demo", UID: types.UID("source"), ResourceVersion: "1"}, Data: map[string][]byte{"url": []byte("canary-old")}}
-	c := &Clients{Kube: fake.NewClientset(source)}
+	c := &Controller{Clients: &Clients{Kube: fake.NewClientset(source)}}
+	cached(t, c, true)
 	first, e := c.snapshot(context.Background(), a, s)
 	if e != nil {
 		t.Fatal(e)
@@ -39,9 +40,13 @@ func TestSecretRotationPinsOldRevision(t *testing.T) {
 	old := deployment(a, s, first)
 	source.ResourceVersion = "2"
 	source.Data["url"] = []byte("canary-new")
-	if _, e = c.Kube.CoreV1().Secrets("demo").Update(context.Background(), source, meta.UpdateOptions{}); e != nil {
+	if _, e = c.Clients.Kube.CoreV1().Secrets("demo").Update(context.Background(), source, meta.UpdateOptions{}); e != nil {
 		t.Fatal(e)
 	}
+	eventually(t, "rotation not observed", func() bool {
+		s, _, _ := c.cache.sources.GetIndexer().GetByKey("demo/database")
+		return s != nil && s.(*meta.PartialObjectMetadata).ResourceVersion == "2"
+	})
 	second, e := c.snapshot(context.Background(), a, s)
 	if e != nil {
 		t.Fatal(e)
@@ -50,7 +55,7 @@ func TestSecretRotationPinsOldRevision(t *testing.T) {
 	if first[0].ValueFrom.SecretKeyRef.Name == second[0].ValueFrom.SecretKeyRef.Name || old.Spec.Template.Annotations[Revision] == next.Spec.Template.Annotations[Revision] {
 		t.Fatal("rotation did not produce an immutable new revision")
 	}
-	oldSecret, e := c.Kube.CoreV1().Secrets("demo").Get(context.Background(), first[0].ValueFrom.SecretKeyRef.Name, meta.GetOptions{})
+	oldSecret, e := c.Clients.Kube.CoreV1().Secrets("demo").Get(context.Background(), first[0].ValueFrom.SecretKeyRef.Name, meta.GetOptions{})
 	if e != nil || string(oldSecret.Data["value"]) != "canary-old" {
 		t.Fatal("old snapshot changed")
 	}
@@ -64,7 +69,8 @@ func TestSecretRotationPinsOldRevision(t *testing.T) {
 }
 func TestFailedSecretResolutionDoesNotChangeDeployment(t *testing.T) {
 	a, s := fixture()
-	c := &Clients{Kube: fake.NewClientset()}
+	c := &Controller{Clients: &Clients{Kube: fake.NewClientset()}}
+	cached(t, c, true)
 	s.Secrets = []*wf.Secret{{Env: "TOKEN", Source: &wf.Secret_SecretKeyRef{SecretKeyRef: &wf.SecretKeyRef{Name: "missing", Key: "value"}}}}
 	if _, e := c.snapshot(context.Background(), a, s); e == nil {
 		t.Fatal("required secret missing")

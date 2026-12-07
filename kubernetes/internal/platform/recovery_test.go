@@ -24,6 +24,7 @@ func TestReapCancelledUnscheduledPod(t *testing.T) {
 	foreign.Name, foreign.UID, foreign.Labels = "foreign", "foreign", nil
 	k := fake.NewClientset(pending, assigned, live, foreign)
 	c := &Controller{Clients: &Clients{Kube: k}}
+	cached(t, c, false)
 	if err := c.reapUnscheduled(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +49,7 @@ func TestUnscheduledCleanupFencesConcurrentBinding(t *testing.T) {
 		return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "pods"}, p.Name, errors.New("scheduler bound the Pod"))
 	})
 	c := &Controller{Clients: &Clients{Kube: k}}
+	cached(t, c, false)
 	if err := c.reapUnscheduled(context.Background()); err != nil {
 		t.Fatal(err)
 	}

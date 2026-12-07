@@ -22,9 +22,10 @@ func TestProxyRoutingAndWake(t *testing.T) {
 	d := deployment(a, spec, nil)
 	clients := &Clients{Kube: fake.NewClientset(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "demo"}}), Dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{Apps: "AppList"}, a)}
 	c := &Controller{Clients: clients, Namespace: "wafl-system"}
-	snapshot, err := c.routing(ctx)
-	if err != nil || snapshot.Version != 1 || len(snapshot.Routes) != 1 || snapshot.Routes[0].Suspended || len(snapshot.Routes[0].Targets) != 0 {
-		t.Fatalf("cold route: %v %v", snapshot, err)
+	cached(t, c, false)
+	snapshot := c.routing()
+	if snapshot.Version != 1 || len(snapshot.Routes) != 1 || snapshot.Routes[0].Suspended || len(snapshot.Routes[0].Targets) != 0 {
+		t.Fatalf("cold route: %v", snapshot)
 	}
 	route := snapshot.Routes[0]
 	traffic := &Traffic{Clients: clients, Namespace: "wafl-system"}
@@ -69,10 +70,7 @@ func TestProxyRoutingAndWake(t *testing.T) {
 	if _, err = clients.Dynamic.Resource(Apps).Namespace("demo").Update(ctx, a, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err = c.routing(ctx)
-	if err != nil || !snapshot.Routes[0].Suspended {
-		t.Fatal("fixed zero must remain suspended")
-	}
+	eventually(t, "fixed zero must remain suspended", func() bool { return c.routing().Routes[0].Suspended })
 	if _, err = api.Wake(ctx, wake); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatal("fixed zero activated", err)
 	}
