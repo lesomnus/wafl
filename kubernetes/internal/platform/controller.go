@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
@@ -31,6 +33,7 @@ type Controller struct {
 	Traffic                             *Traffic
 	RunnerTimeout                       time.Duration
 	RunnerParallel                      int
+	samples                             map[types.UID]scaleState
 }
 
 func (c *Controller) reconcile(ctx context.Context) error {
@@ -42,6 +45,11 @@ func (c *Controller) reconcile(ctx context.Context) error {
 		return e
 	}
 	orderApps(list.Items)
+	for uid := range c.samples {
+		if !slices.ContainsFunc(list.Items, func(a unstructured.Unstructured) bool { return a.GetUID() == uid }) {
+			delete(c.samples, uid)
+		}
+	}
 	domains := map[string]bool{}
 	ports := map[uint32]bool{}
 	for index := range list.Items {
