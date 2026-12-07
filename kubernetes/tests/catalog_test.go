@@ -24,7 +24,7 @@ func (s *suite) catalog(p core.Pod) {
 	if e != nil {
 		s.t.Fatal(e)
 	}
-	defer func() { _ = s.c.Kube.CoreV1().Nodes().Delete(s.ctx, offline, meta.DeleteOptions{}) }()
+	s.later(func() { _ = s.c.Kube.CoreV1().Nodes().Delete(s.ctx, offline, meta.DeleteOptions{}) })
 	query := func(args ...string) []map[string]any {
 		s.t.Helper()
 		stdout, stderr, err := s.clientOutput(append([]string{"--json"}, args...)...)

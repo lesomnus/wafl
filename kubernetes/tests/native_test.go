@@ -33,6 +33,7 @@ type suite struct {
 	ctx                                                    context.Context
 	ns, kubeconfig, gateway, control, cluster, assets, cli string
 	localBundles                                           map[string]string
+	teardown                                               *[]func() // runs after failure diagnostics; see later
 }
 
 func eventually(t *testing.T, label string, timeout time.Duration, f func() bool) {
@@ -260,6 +261,7 @@ func TestNativePlatform(t *testing.T) {
 	t.Run("readiness_rollout_and_service", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		a := s.add("web", map[string]any{"manifest": map[string]any{"bundle": socket, "env": map[string]any{"GREETING": "old"}}, "readiness": map[string]any{"http": "/ready"}})
 		old := s.ready(a)
 		s.response("web", "old:")
@@ -294,6 +296,7 @@ func TestNativePlatform(t *testing.T) {
 	t.Run("grpc_secret_rotation_drains_old_stream", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		source := &core.Secret{ObjectMeta: meta.ObjectMeta{Name: "greeting", Namespace: s.ns}, Data: map[string][]byte{"value": []byte("old-secret")}}
 		source, e = c.Kube.CoreV1().Secrets(s.ns).Create(ctx, source, meta.CreateOptions{})
 		if e != nil {
@@ -314,8 +317,8 @@ func TestNativePlatform(t *testing.T) {
 			stream, writer, e = s.openStream("rpc")
 			return e == nil && stream.Header.Get("Echo-Version") == "old-secret"
 		})
-		defer stream.Body.Close()
-		defer writer.Close()
+		s.later(closer(stream.Body))
+		s.later(closer(writer))
 		old := s.ready(a)
 		frame := []byte{0, 0, 0, 0, 4, 'p', 'i', 'n', 'g'}
 		if _, e = writer.Write(frame); e != nil {
@@ -368,6 +371,7 @@ func TestNativePlatform(t *testing.T) {
 	t.Run("cold_start_load_scaling_and_runner_failure", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		a := s.add("cold", map[string]any{"manifest": map[string]any{"bundle": socket, "env": map[string]any{"GREETING": "cold"}}, "scaling": map[string]any{"min": int64(0), "max": int64(2), "target": int64(1), "upMs": int64(1000), "downMs": int64(1000), "idleMs": int64(4000), "waitMs": int64(60000)}})
 		eventually(t, "zero deployment exists", 30*time.Second, func() bool {
 			d, e := c.Kube.AppsV1().Deployments(s.ns).List(ctx, meta.ListOptions{LabelSelector: platform.AppUID + "=" + string(a.GetUID())})
@@ -427,6 +431,7 @@ func TestNativePlatform(t *testing.T) {
 	t.Run("provider_and_controller_restart", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		a := s.add("recovery", map[string]any{"manifest": map[string]any{"bundle": socket, "env": map[string]any{"GREETING": "stable"}}})
 		old := s.ready(a)
 		s.response("recovery", "stable:")
@@ -496,6 +501,7 @@ func TestNativePlatform(t *testing.T) {
 		}
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		s.control = os.Getenv("WAFL_TEST_CONTROL")
 		if s.control == "" {
 			s.control = s.forward("svc/wafl-controller", 8082)
@@ -553,7 +559,7 @@ func TestNativePlatform(t *testing.T) {
 func (s *suite) openStream(name string) (*http.Response, *io.PipeWriter, error) {
 	r, w := io.Pipe()
 	ctx, cancel := context.WithTimeout(s.ctx, 120*time.Second)
-	s.t.Cleanup(cancel)
+	s.later(cancel)
 	req, e := http.NewRequestWithContext(ctx, "POST", s.gateway+"/echo.Echo/Stream", r)
 	if e != nil {
 		w.Close()
