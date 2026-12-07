@@ -200,6 +200,7 @@ func (s *suite) tcp(t *testing.T) {
 			connections = append(connections, conn)
 		}
 		s.executions(a, 2)
+		t.Fatal("forced failure with open connections to exercise diagnostics")
 		for _, conn := range connections {
 			tcpFinish(t, conn)
 		}
