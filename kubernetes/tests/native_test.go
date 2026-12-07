@@ -511,8 +511,12 @@ func TestNativePlatform(t *testing.T) {
 		if e = os.WriteFile(file, b, 0600); e != nil {
 			t.Fatal(e)
 		}
+		began := time.Now()
+		s.step(`s.client("app", "add", file)`)
 		s.client("app", "add", file)
+		s.step(`s.response("cli", "cli-secret:")`)
 		s.response("cli", "cli-secret:")
+		s.step(`logs := s.client("app", "logs", "@cli")`)
 		logs := s.client("app", "logs", "@cli")
 		if !strings.Contains(string(logs), "guest boot") {
 			t.Fatalf("missing guest log: %s", logs)
@@ -525,12 +529,18 @@ func TestNativePlatform(t *testing.T) {
 		if strings.Contains(string(b), "cli-secret") {
 			t.Fatal("CLI leaked file contents")
 		}
+		s.step(`old := s.ready(a)`)
 		old := s.ready(a)
+		s.step("ready pod " + old.Name + " " + old.Annotations[platform.Instance])
+		if time.Since(began) > 8*time.Second {
+			s.dump("slow cli start", "instance", "get", old.Annotations[platform.Instance])
+		}
 		for _, result := range [][]byte{s.client("app", "get", "@cli"), s.client("app", "list")} {
 			if !bytes.Contains(result, []byte(`"cli"`)) || bytes.Contains(result, []byte("cli-secret")) {
 				t.Fatal("App API response is missing App or exposes a secret")
 			}
 		}
+		s.step(`s.catalog(old)`)
 		s.catalog(old)
 		if e = os.WriteFile(secret, []byte("rotated-secret"), 0600); e != nil {
 			t.Fatal(e)

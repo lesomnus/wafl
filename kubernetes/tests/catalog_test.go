@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/lesomnus/wafl/kubernetes/internal/platform"
@@ -29,6 +30,7 @@ func (s *suite) catalog(p core.Pod) {
 		s.t.Helper()
 		stdout, stderr, err := s.clientOutput(append([]string{"--json"}, args...)...)
 		if err != nil {
+			s.dump(fmt.Sprint(args), "instance", "get", p.Annotations[platform.Instance])
 			s.t.Fatalf("catalog %v failed: %v\n%s", args, err, stderr)
 		}
 		if !strings.Contains(string(stderr), offline) {
