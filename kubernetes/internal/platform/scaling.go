@@ -9,6 +9,7 @@ import (
 	apps "k8s.io/api/apps/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 type scaleState struct {
@@ -27,8 +28,12 @@ func (c *Controller) scale(ctx context.Context, a *unstructured.Unstructured, d 
 		return e
 	}
 	now := time.Now().UnixMilli()
-	state := scaleState{Date: now, Activity: now, Change: now}
-	_ = json.Unmarshal([]byte(d.Annotations[Group+"/scale"]), &state)
+	state, sampled := c.samples[a.GetUID()]
+	persisted := d.Annotations[Group+"/scale"]
+	if !sampled {
+		state = scaleState{Date: now, Activity: now, Change: now}
+		_ = json.Unmarshal([]byte(persisted), &state)
+	}
 	active := uint64(0)
 	busy := uint64(0)
 	started := uint64(0)
@@ -76,6 +81,17 @@ func (c *Controller) scale(ctx context.Context, a *unstructured.Unstructured, d 
 	state.Date = now
 	state.Busy = busy
 	state.Started = started
+	if c.samples == nil {
+		c.samples = map[types.UID]scaleState{}
+	}
+	c.samples[a.GetUID()] = state
+	// The sample lives in memory between ticks. Writing it every tick would
+	// update the Deployment once per second even when nothing scales, and
+	// every write wakes all its watchers. The annotation only seeds the next
+	// leader, so it is written when replicas change or when it is missing.
+	if desired == current && persisted != "" {
+		return nil
+	}
 	data, _ := json.Marshal(state)
 	copy := d.DeepCopy()
 	if copy.Annotations == nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -40,10 +41,16 @@ type Provider struct {
 	notify          func(*core.Pod)
 	notifyNode      func(*core.Node)
 	node            *core.Node
+	// reported is the capacity last handed to the node controller. Liveness
+	// is carried by the node Lease, so status is only pushed when it changes.
+	reported core.ResourceList
 }
 
 func NewProvider(c *Clients, name, url, namespace string) *Provider {
 	return &Provider{Clients: c, Runner: NewRunner(url), Traffic: &Traffic{Clients: c, Namespace: namespace}, Name: name, Namespace: namespace, pods: map[string]*core.Pod{}}
+}
+func capacityOf(c *wf.Capacity) core.ResourceList {
+	return core.ResourceList{core.ResourcePods: *resource.NewQuantity(int64(c.GetInstances()), resource.DecimalSI), Slots: *resource.NewQuantity(int64(c.GetRunning()), resource.DecimalSI), Memory: *resource.NewQuantity(int64(c.GetMemoryBytes()), resource.DecimalSI)}
 }
 func podKey(p *core.Pod) string        { return p.Namespace + "/" + p.Name }
 func executionName(p *core.Pod) string { return "wafl-execution-" + string(p.UID) }
@@ -65,16 +72,19 @@ func (p *Provider) Ping(ctx context.Context) error {
 	if !r.Accepting || !slices.Contains(r.Capabilities, "halt-instance-v1") {
 		return errors.New("runner does not accept Kubernetes executions")
 	}
+	capacity := capacityOf(r.Capacity)
 	p.mu.Lock()
 	n := p.node.DeepCopy()
 	cb := p.notifyNode
+	changed := n != nil && cb != nil && !apiequality.Semantic.DeepEqual(p.reported, capacity)
+	if changed {
+		p.reported = capacity.DeepCopy()
+	}
 	p.mu.Unlock()
-	if n != nil {
-		n.Status.Capacity = core.ResourceList{core.ResourcePods: *resource.NewQuantity(int64(r.Capacity.Instances), resource.DecimalSI), Slots: *resource.NewQuantity(int64(r.Capacity.Running), resource.DecimalSI), Memory: *resource.NewQuantity(int64(r.Capacity.MemoryBytes), resource.DecimalSI)}
-		n.Status.Allocatable = n.Status.Capacity.DeepCopy()
-		if cb != nil {
-			cb(n)
-		}
+	if changed {
+		n.Status.Capacity = capacity
+		n.Status.Allocatable = capacity.DeepCopy()
+		cb(n)
 	}
 	return nil
 }
@@ -607,8 +617,9 @@ func (p *Provider) Serve(ctx context.Context) error {
 	if slices.Contains(r.Capabilities, "named-sockets-v1") {
 		p.node.Labels[Group+"/sockets"] = "tcp-v1"
 	}
-	p.node.Status.Capacity = core.ResourceList{core.ResourcePods: *resource.NewQuantity(int64(r.Capacity.Instances), resource.DecimalSI), Slots: *resource.NewQuantity(int64(r.Capacity.Running), resource.DecimalSI), Memory: *resource.NewQuantity(int64(r.Capacity.MemoryBytes), resource.DecimalSI)}
+	p.node.Status.Capacity = capacityOf(r.Capacity)
 	p.node.Status.Allocatable = p.node.Status.Capacity.DeepCopy()
+	p.reported = p.node.Status.Capacity.DeepCopy()
 	factory := informers.NewSharedInformerFactoryWithOptions(p.Clients.Kube, 0, informers.WithTweakListOptions(func(o *meta.ListOptions) { o.FieldSelector = "spec.nodeName=" + p.Name }))
 	other := informers.NewSharedInformerFactory(p.Clients.Kube, 0)
 	broadcaster := record.NewBroadcaster()
