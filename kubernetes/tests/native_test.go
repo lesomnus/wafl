@@ -532,7 +532,10 @@ func TestNativePlatform(t *testing.T) {
 		s.step(`old := s.ready(a)`)
 		old := s.ready(a)
 		s.step("ready pod " + old.Name + " " + old.Annotations[platform.Instance])
-		if time.Since(began) > 8*time.Second {
+		for _, p := range s.pods(a) {
+			s.t.Logf("DEBUG pod %s node=%s phase=%s reason=%s ready=%v deleting=%v created=%s", p.Name, p.Spec.NodeName, p.Status.Phase, p.Status.Reason, isReady(p), p.DeletionTimestamp != nil, p.CreationTimestamp.UTC().Format(time.RFC3339))
+		}
+		if time.Since(began) > 6*time.Second {
 			s.dump("slow cli start", "instance", "get", old.Annotations[platform.Instance])
 		}
 		for _, result := range [][]byte{s.client("app", "get", "@cli"), s.client("app", "list")} {
