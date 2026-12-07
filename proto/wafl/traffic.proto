@@ -36,4 +36,8 @@ message Traffic {
   uint64 date_seen = 20 [(payday.field) = {stamped: true}];
   uint64 revision = 21 [(orm.field) = {immutable: true}];
   bool activation = 22 [(payday.field) = {stamped: true}];
+  // The proxy Pod which registered this observer, from the downward API. On
+  // Kubernetes it owns the record, which is collected once that Pod is gone.
+  string proxy_pod = 23 [(orm.field) = {immutable: true}];
+  string proxy_pod_uid = 24 [(orm.field) = {immutable: true}];
 }

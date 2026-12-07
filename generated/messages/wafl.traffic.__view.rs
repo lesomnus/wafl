@@ -39,6 +39,13 @@ pub struct TrafficView<'a> {
     pub revision: u64,
     /// Field 22: `activation`
     pub activation: bool,
+    /// The proxy Pod which registered this observer, from the downward API. On
+    /// Kubernetes it owns the record, which is collected once that Pod is gone.
+    ///
+    /// Field 23: `proxy_pod`
+    pub proxy_pod: &'a str,
+    /// Field 24: `proxy_pod_uid`
+    pub proxy_pod_uid: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for TrafficView<'a> {
@@ -208,6 +215,20 @@ impl<'a> ::buffa::MessageView<'a> for TrafficView<'a> {
                 )?;
                 view.activation = ::buffa::types::decode_bool(&mut cur)?;
             }
+            23u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.proxy_pod = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            24u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.proxy_pod_uid = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -265,6 +286,8 @@ impl<'a> ::buffa::MessageView<'a> for TrafficView<'a> {
             date_seen: self.date_seen,
             revision: self.revision,
             activation: self.activation,
+            proxy_pod: self.proxy_pod.to_string(),
+            proxy_pod_uid: self.proxy_pod_uid.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -333,6 +356,13 @@ impl<'a> ::buffa::ViewEncode<'a> for TrafficView<'a> {
         if self.activation {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if !self.proxy_pod.is_empty() {
+            size += 2u32 + ::buffa::types::string_encoded_len(&self.proxy_pod) as u32;
+        }
+        if !self.proxy_pod_uid.is_empty() {
+            size
+                += 2u32 + ::buffa::types::string_encoded_len(&self.proxy_pod_uid) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -388,6 +418,12 @@ impl<'a> ::buffa::ViewEncode<'a> for TrafficView<'a> {
         }
         if self.activation {
             ::buffa::types::put_bool_field(22u32, self.activation, buf);
+        }
+        if !self.proxy_pod.is_empty() {
+            ::buffa::types::put_string_field(23u32, &self.proxy_pod, buf);
+        }
+        if !self.proxy_pod_uid.is_empty() {
+            ::buffa::types::put_string_field(24u32, &self.proxy_pod_uid, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -481,6 +517,12 @@ impl<'__a> ::serde::Serialize for TrafficView<'__a> {
         }
         if self.activation {
             __map.serialize_entry("activation", &self.activation)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.proxy_pod) {
+            __map.serialize_entry("proxyPod", self.proxy_pod)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.proxy_pod_uid) {
+            __map.serialize_entry("proxyPodUid", self.proxy_pod_uid)?;
         }
         __map.end()
     }
@@ -644,6 +686,19 @@ impl TrafficOwnedView {
     #[must_use]
     pub fn activation(&self) -> bool {
         self.0.reborrow().activation
+    }
+    /// The proxy Pod which registered this observer, from the downward API. On
+    /// Kubernetes it owns the record, which is collected once that Pod is gone.
+    ///
+    /// Field 23: `proxy_pod`
+    #[must_use]
+    pub fn proxy_pod(&self) -> &'_ str {
+        self.0.reborrow().proxy_pod
+    }
+    /// Field 24: `proxy_pod_uid`
+    #[must_use]
+    pub fn proxy_pod_uid(&self) -> &'_ str {
+        self.0.reborrow().proxy_pod_uid
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<TrafficView<'static>>>

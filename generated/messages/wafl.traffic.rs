@@ -108,6 +108,25 @@ pub struct Traffic {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub activation: bool,
+    /// The proxy Pod which registered this observer, from the downward API. On
+    /// Kubernetes it owns the record, which is collected once that Pod is gone.
+    ///
+    /// Field 23: `proxy_pod`
+    #[serde(
+        rename = "proxyPod",
+        alias = "proxy_pod",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub proxy_pod: ::buffa::alloc::string::String,
+    /// Field 24: `proxy_pod_uid`
+    #[serde(
+        rename = "proxyPodUid",
+        alias = "proxy_pod_uid",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub proxy_pod_uid: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -129,6 +148,8 @@ impl ::core::fmt::Debug for Traffic {
             .field("date_seen", &self.date_seen)
             .field("revision", &self.revision)
             .field("activation", &self.activation)
+            .field("proxy_pod", &self.proxy_pod)
+            .field("proxy_pod_uid", &self.proxy_pod_uid)
             .finish()
     }
 }
@@ -214,6 +235,13 @@ impl ::buffa::Message for Traffic {
         if self.activation {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if !self.proxy_pod.is_empty() {
+            size += 2u32 + ::buffa::types::string_encoded_len(&self.proxy_pod) as u32;
+        }
+        if !self.proxy_pod_uid.is_empty() {
+            size
+                += 2u32 + ::buffa::types::string_encoded_len(&self.proxy_pod_uid) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -268,6 +296,12 @@ impl ::buffa::Message for Traffic {
         }
         if self.activation {
             ::buffa::types::put_bool_field(22u32, self.activation, buf);
+        }
+        if !self.proxy_pod.is_empty() {
+            ::buffa::types::put_string_field(23u32, &self.proxy_pod, buf);
+        }
+        if !self.proxy_pod_uid.is_empty() {
+            ::buffa::types::put_string_field(24u32, &self.proxy_pod_uid, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -392,6 +426,20 @@ impl ::buffa::Message for Traffic {
                 )?;
                 self.activation = ::buffa::types::decode_bool(buf)?;
             }
+            23u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.proxy_pod, buf)?;
+            }
+            24u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.proxy_pod_uid, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -414,6 +462,8 @@ impl ::buffa::Message for Traffic {
         self.date_seen = 0u64;
         self.revision = 0u64;
         self.activation = false;
+        self.proxy_pod.clear();
+        self.proxy_pod_uid.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
