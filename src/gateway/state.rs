@@ -1,6 +1,6 @@
 use super::{
     control::Control,
-    traffic::{Admission, Gate},
+    traffic::{Admission, Gate, Join, Waiting},
 };
 use crate::proto::wafl::{App, Route, RouteTarget, Routing};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -31,6 +31,8 @@ struct Cache {
 struct Gates {
     all: HashMap<String, Arc<Gate>>,
     placements: HashMap<Vec<u8>, Arc<Gate>>,
+    /// The open waiting gate of each App, shared by its cold-start requests.
+    waiting: HashMap<Vec<u8>, Arc<Gate>>,
 }
 pub(super) struct State {
     pub control: Control,
@@ -98,6 +100,7 @@ impl State {
         }
         gates.all.retain(|_, g| !g.finished());
         gates.placements.retain(|_, g| !g.closed());
+        gates.waiting.retain(|_, g| !g.closed());
         *self.cache.write().unwrap() = Cache {
             routing,
             date: Some(Instant::now()),
@@ -124,14 +127,48 @@ impl State {
         }
         Ok(route)
     }
-    fn gate(&self, route: &Route, placement: Option<Vec<u8>>) -> Result<Arc<Gate>, Failure> {
+    fn gate(&self, route: &Route, placement: Vec<u8>) -> Result<Arc<Gate>, Failure> {
         let mut gates = self.gates.lock().unwrap();
-        if let Some(ref p) = placement
-            && let Some(g) = gates.placements.get(p)
+        if let Some(g) = gates.placements.get(&placement)
             && !g.closed()
         {
             return Ok(g.clone());
         }
+        self.create(&mut gates, route, Some(placement))
+    }
+    /// Queues a cold-start request on its App's waiting gate. Only the first
+    /// request after the gate closed registers a new one, so a burst costs one
+    /// observer however many requests it holds. `waiting` bounds the requests
+    /// this proxy queues for the App; over it, answer as the controller does
+    /// when its limit refuses a registration.
+    fn wait(&self, route: &Route) -> Result<(Arc<Gate>, Waiting), Failure> {
+        let full = Failure(429, "activation registration unavailable");
+        let limit = if route.waiting == 0 {
+            128
+        } else {
+            route.waiting
+        };
+        let mut gates = self.gates.lock().unwrap();
+        if let Some(g) = gates.waiting.get(&route.app) {
+            match g.join(limit) {
+                Join::Joined(waiting) => return Ok((g.clone(), waiting)),
+                Join::Full => return Err(full),
+                Join::Closed => {}
+            }
+        }
+        let gate = self.create(&mut gates, route, None)?;
+        gates.waiting.insert(route.app.clone(), gate.clone());
+        match gate.join(limit) {
+            Join::Joined(waiting) => Ok((gate, waiting)),
+            _ => unreachable!("a new waiting gate admits its first request"),
+        }
+    }
+    fn create(
+        &self,
+        gates: &mut Gates,
+        route: &Route,
+        placement: Option<Vec<u8>>,
+    ) -> Result<Arc<Gate>, Failure> {
         if gates.all.len() >= 4096 {
             return Err(Failure(503, "observer capacity exhausted"));
         }
@@ -170,7 +207,7 @@ impl State {
                     let offset = self.sequence.fetch_add(1, Ordering::Relaxed);
                     for n in 0..route.targets.len() {
                         let endpoint = &route.targets[(n + offset) % route.targets.len()];
-                        let gate = self.gate(&route, Some(endpoint.placement.clone()))?;
+                        let gate = self.gate(&route, endpoint.placement.clone())?;
                         if !gate.ready().await {
                             continue;
                         }
@@ -195,8 +232,8 @@ impl State {
                         }
                     }
                     if waiting.is_none() {
-                        let gate = self.gate(&route, None)?;
-                        waiting = Some(gate.waiting());
+                        let (gate, guard) = self.wait(&route)?;
+                        waiting = Some(guard);
                         if !gate.ready().await {
                             return Err(Failure(
                                 gate.failure(),
@@ -248,10 +285,12 @@ impl State {
                     );
                 }
                 Some(_) => {}
-                None if !m.closed => {
+                // Requests, not gates: every waiting gate is shared by the
+                // cold-start requests of its App.
+                None if m.waiters > 0 => {
                     *waiting
                         .entry((gate.tenant.as_str(), gate.app.as_slice()))
-                        .or_default() += 1;
+                        .or_default() += m.waiters;
                 }
                 None => {}
             }

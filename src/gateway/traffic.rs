@@ -21,6 +21,8 @@ struct Counts {
     registered: bool,
     closed: bool,
     finished: bool,
+    /// Cold-start requests sharing a waiting gate.
+    waiters: u32,
 }
 impl Counts {
     fn integrate(&mut self) {
@@ -42,6 +44,13 @@ pub(super) struct Measure {
     pub busy_ms: u64,
     pub closed: bool,
     pub registered: bool,
+    pub waiters: u32,
+}
+
+pub(super) enum Join {
+    Joined(Waiting),
+    Full,
+    Closed,
 }
 
 static GROUP: AtomicU64 = AtomicU64::new(1);
@@ -259,10 +268,22 @@ impl Gate {
             busy_ms: c.busy_ms(),
             closed: c.closed,
             registered: c.registered,
+            waiters: c.waiters,
         }
     }
-    pub fn waiting(self: &Arc<Self>) -> Waiting {
-        Waiting(self.clone())
+    /// Queues one more cold-start request on this waiting gate, unless `limit`
+    /// requests already wait on it. The observer stays the controller's one
+    /// waiting request (active 1) for as long as any request waits.
+    pub fn join(self: &Arc<Self>, limit: u32) -> Join {
+        let mut c = self.counts.lock().unwrap();
+        if c.closed {
+            return Join::Closed;
+        }
+        if c.waiters >= limit {
+            return Join::Full;
+        }
+        c.waiters += 1;
+        Join::Joined(Waiting(self.clone()))
     }
 }
 
@@ -275,10 +296,15 @@ impl Drop for Admission {
         self.0.changed.notify_waiters();
     }
 }
+/// One request waiting on a shared waiting gate; the last one closes it.
 pub(super) struct Waiting(Arc<Gate>);
 impl Drop for Waiting {
     fn drop(&mut self) {
         let mut c = self.0.counts.lock().unwrap();
+        c.waiters -= 1;
+        if c.waiters > 0 {
+            return;
+        }
         c.integrate();
         c.active = 0;
         c.closed = true;
@@ -382,6 +408,28 @@ mod tests {
             assert_eq!(retry["id"], bodies[2 * n - 2]["id"]);
             gate.close();
         }
+    }
+    #[test]
+    fn waiting_gate_closes_after_its_last_request() {
+        let gate = Gate::new("default", None, &[10; 16], None);
+        {
+            let mut c = gate.counts.lock().unwrap();
+            (c.registered, c.active, c.started) = (true, 1, 1);
+        }
+        let Join::Joined(first) = gate.join(2) else {
+            panic!("first request refused")
+        };
+        let Join::Joined(second) = gate.join(2) else {
+            panic!("second request refused")
+        };
+        assert!(matches!(gate.join(2), Join::Full));
+        drop(first);
+        let m = gate.measure();
+        assert_eq!((m.waiters, m.active, m.closed), (1, 1, false));
+        drop(second);
+        let m = gate.measure();
+        assert_eq!((m.waiters, m.active, m.started, m.closed), (0, 0, 1, true));
+        assert!(matches!(gate.join(2), Join::Closed));
     }
     #[test]
     fn measure_does_not_double_count_busy_time() {

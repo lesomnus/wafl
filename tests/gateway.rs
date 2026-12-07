@@ -40,6 +40,8 @@ struct Mock {
     available: AtomicBool,
     wakes: AtomicUsize,
     calls: AtomicUsize,
+    /// App whose waiting registrations are refused as a full activation queue.
+    refused: Option<Vec<u8>>,
 }
 async fn routes(State(s): State<Arc<Mock>>) -> (StatusCode, Json<Value>) {
     if !s.available.load(Ordering::SeqCst) {
@@ -77,6 +79,21 @@ async fn traffic(
     if method == "Add" {
         let key = body["id"].as_str().unwrap().to_owned();
         let waiting = body.get("app").is_some();
+        // The controller stores the waiting observer closed, then refuses it.
+        if let Some(app) = &s.refused
+            && body["app"]["id"] == STANDARD.encode(app)
+        {
+            let mut v = body.clone();
+            v["activation"] = json!(true);
+            v["active"] = json!(0);
+            v["started"] = json!("1");
+            v["closed"] = json!(true);
+            records.insert(key, v);
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({"code":"resource_exhausted","message":"activation queue full"})),
+            );
+        }
         let record = records.entry(key).or_insert_with(|| {
             let mut v = body.clone();
             v["activation"] = json!(waiting);
@@ -228,6 +245,7 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
         available: AtomicBool::new(true),
         wakes: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
+        refused: None,
     });
     let backend_state = s.clone();
     let connections = Arc::new(AtomicUsize::new(0));
@@ -648,4 +666,220 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
             .all(|v| v["closed"] == true && v["active"] == 0),
         "normal shutdown left open observers"
     );
+}
+
+fn send(
+    h2: &mut h2::client::SendRequest<Bytes>,
+    host: &str,
+    grpc: bool,
+    timeout: Option<&str>,
+) -> (h2::client::ResponseFuture, h2::SendStream<Bytes>) {
+    let mut request = http::Request::builder()
+        .method("POST")
+        .uri(format!("http://{host}/"));
+    if grpc {
+        request = request.header("content-type", "application/grpc");
+    }
+    if let Some(timeout) = timeout {
+        request = request.header("grpc-timeout", timeout);
+    }
+    h2.send_request(request.body(()).unwrap(), true).unwrap()
+}
+// Status, gRPC status and message, and body length of an answer.
+async fn answer(
+    response: h2::client::ResponseFuture,
+) -> (u16, Option<String>, Option<String>, Option<String>) {
+    let response = tokio::time::timeout(Duration::from_secs(10), response)
+        .await
+        .unwrap()
+        .unwrap();
+    let header = |k: &str| {
+        response
+            .headers()
+            .get(k)
+            .map(|v| v.to_str().unwrap().to_owned())
+    };
+    (
+        response.status().as_u16(),
+        header("grpc-status"),
+        header("grpc-message"),
+        header("content-length"),
+    )
+}
+
+// A cold-start burst for one App registers one waiting observer, which stays
+// open until its last request leaves. The proxy bounds the requests it queues
+// by the App's waiting limit and answers over it exactly as it does when the
+// controller refuses a waiting registration.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cold_start_burst_shares_one_waiting_observer() {
+    let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = backend.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        let router = Router::new().route("/", post(|| async { "ok" }));
+        axum::serve(backend, router).await.unwrap();
+    });
+    let (burst, refused) = (id(10, 7), id(10, 8));
+    let route = |app: &[u8], host: &str| Route {
+        app: app.to_vec(),
+        tenant: "default".into(),
+        hosts: vec![host.into()],
+        protocol: "http".into(),
+        wait_ms: 30_000,
+        waiting: 3,
+        ..Default::default()
+    };
+    let s = Arc::new(Mock {
+        routes: Mutex::new(Routing {
+            version: 1,
+            routes: vec![route(&burst, "burst.test"), route(&refused, "refused.test")],
+            ..Default::default()
+        }),
+        // Wake never makes a target appear; the test releases it.
+        targets: HashMap::new(),
+        observations: Mutex::new(HashMap::new()),
+        available: AtomicBool::new(true),
+        wakes: AtomicUsize::new(0),
+        calls: AtomicUsize::new(0),
+        refused: Some(refused.clone()),
+    });
+    let control = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", control.local_addr().unwrap());
+    let router = Router::new()
+        .route("/proxy", get(routes))
+        .route("/wafl.AppService/Wake", post(wake))
+        .route("/wafl.TrafficService/{method}", post(traffic))
+        .with_state(s.clone());
+    tokio::spawn(async move { axum::serve(control, router).await.unwrap() });
+    let (listen, health, control_listen) = (free(), free(), free());
+    let _proxy = Proxy(
+        Command::new(env!("CARGO_BIN_EXE_wafl"))
+            .args([
+                "serve",
+                "proxy",
+                "--controller",
+                &origin,
+                "--listen",
+                &listen.to_string(),
+                "--health",
+                &health.to_string(),
+                "--control",
+                &control_listen.to_string(),
+                "--http-only",
+            ])
+            .env("RUST_LOG", "error")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap(),
+    );
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    until(async || {
+        client
+            .get(format!("http://{health}/health"))
+            .send()
+            .await
+            .is_ok_and(|r| r.status() == 200)
+    })
+    .await;
+    let observers = |app: &[u8]| -> Vec<Value> {
+        s.observations
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|v| v["activation"] == true && v["app"]["id"] == STANDARD.encode(app))
+            .cloned()
+            .collect()
+    };
+    let queued = async || -> u64 {
+        stats(&client, control_listen).await["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["app"]["id"] == STANDARD.encode(&burst))
+            .map_or(0, |a| a["waiting"].as_u64().unwrap())
+    };
+    let open = |v: &Value| v["active"] == 1 && v["closed"] == false;
+    let (mut h2, connection) = h2::client::handshake(TcpStream::connect(listen).await.unwrap())
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+
+    let (first, mut first_stream) = send(&mut h2, "burst.test", false, None);
+    let (second, _) = send(&mut h2, "burst.test", false, None);
+    let (third, _) = send(&mut h2, "burst.test", false, None);
+    until(async || queued().await == 3).await;
+    // Wake repeats and the observer reports while the requests wait.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let waiting = observers(&burst);
+    assert_eq!(waiting.len(), 1, "one observer per request: {waiting:?}");
+    assert!(open(&waiting[0]), "{:?}", waiting[0]);
+    assert!(s.wakes.load(Ordering::SeqCst) >= 1);
+
+    // Over the limit, and as the controller's refusal is answered.
+    let (over, _) = send(&mut h2, "burst.test", false, None);
+    let (over_grpc, _) = send(&mut h2, "burst.test", true, None);
+    let over = (answer(over).await, answer(over_grpc).await);
+    let (full, _) = send(&mut h2, "refused.test", false, None);
+    let full = answer(full).await;
+    let (full_grpc, _) = send(&mut h2, "refused.test", true, None);
+    let full = (full, answer(full_grpc).await);
+    assert_eq!(over, full);
+    assert_eq!(
+        over,
+        (
+            (429, None, None, Some("0".into())),
+            (
+                200,
+                Some("8".into()),
+                Some("activation registration unavailable".into()),
+                Some("0".into())
+            )
+        )
+    );
+    assert!(!observers(&refused).is_empty());
+    assert_eq!(observers(&burst).len(), 1, "a refused request registered");
+    assert_eq!(queued().await, 3);
+
+    // A cancelled request leaves the queue; the others keep the observer.
+    first_stream.send_reset(h2::Reason::CANCEL);
+    drop(first);
+    until(async || queued().await == 2).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(open(&observers(&burst)[0]));
+    let (fourth, _) = send(&mut h2, "burst.test", false, None);
+    until(async || queued().await == 3).await;
+    assert_eq!(observers(&burst).len(), 1);
+
+    s.routes.lock().unwrap().routes[0].targets = vec![RouteTarget {
+        placement: id(11, 7),
+        address: address.clone(),
+        ..Default::default()
+    }];
+    for response in [second, third, fourth] {
+        assert_eq!(answer(response).await.0, 200);
+    }
+    until(async || {
+        let waiting = observers(&burst);
+        waiting.len() == 1 && waiting[0]["active"] == 0 && waiting[0]["closed"] == true
+    })
+    .await;
+    assert_eq!(queued().await, 0);
+
+    // The next cold start registers a new observer.
+    s.routes.lock().unwrap().routes[0].targets.clear();
+    tokio::time::sleep(Duration::from_millis(750)).await;
+    let (late, _) = send(&mut h2, "burst.test", true, Some("700m"));
+    until(async || observers(&burst).len() == 2).await;
+    assert_eq!(answer(late).await.1.as_deref(), Some("4"));
+    until(async || {
+        observers(&burst)
+            .iter()
+            .all(|v| v["active"] == 0 && v["closed"] == true)
+    })
+    .await;
 }
