@@ -74,7 +74,7 @@ enum RunnerCommand {
 #[derive(Subcommand)]
 enum Serve {
     /// Run the Pingora HTTP/gRPC and TCP proxy.
-    Proxy(wafl_runner::gateway::Options),
+    Proxy(Box<wafl_runner::gateway::Options>),
     Runner(RunnerArgs),
     Controller,
     /// Run a Virtual Kubelet provider for one runner.
@@ -359,7 +359,7 @@ fn main() -> Result<()> {
         role: Serve::Proxy(options),
     } = cli.command
     {
-        return wafl_runner::gateway::serve(options);
+        return wafl_runner::gateway::serve(*options);
     }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()

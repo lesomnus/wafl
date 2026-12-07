@@ -38,6 +38,8 @@ type TrafficAddRequest struct {
 	DateSeen      uint64                 `protobuf:"varint,20,opt,name=date_seen,json=dateSeen" json:"date_seen,omitempty"`
 	Revision      uint64                 `protobuf:"varint,21,opt,name=revision" json:"revision,omitempty"`
 	Activation    bool                   `protobuf:"varint,22,opt,name=activation" json:"activation,omitempty"`
+	ProxyPod      string                 `protobuf:"bytes,23,opt,name=proxy_pod,json=proxyPod" json:"proxy_pod,omitempty"`
+	ProxyPodUid   string                 `protobuf:"bytes,24,opt,name=proxy_pod_uid,json=proxyPodUid" json:"proxy_pod_uid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -168,6 +170,20 @@ func (x *TrafficAddRequest) GetActivation() bool {
 		return x.Activation
 	}
 	return false
+}
+
+func (x *TrafficAddRequest) GetProxyPod() string {
+	if x != nil {
+		return x.ProxyPod
+	}
+	return ""
+}
+
+func (x *TrafficAddRequest) GetProxyPodUid() string {
+	if x != nil {
+		return x.ProxyPodUid
+	}
+	return ""
 }
 
 type TrafficGetRequest struct {
@@ -304,6 +320,8 @@ type TrafficSelect struct {
 	DateSeen      *bool                  `protobuf:"varint,20,opt,name=date_seen,json=dateSeen" json:"date_seen,omitempty"`
 	Revision      *bool                  `protobuf:"varint,21,opt,name=revision" json:"revision,omitempty"`
 	Activation    *bool                  `protobuf:"varint,22,opt,name=activation" json:"activation,omitempty"`
+	ProxyPod      *bool                  `protobuf:"varint,23,opt,name=proxy_pod,json=proxyPod" json:"proxy_pod,omitempty"`
+	ProxyPodUid   *bool                  `protobuf:"varint,24,opt,name=proxy_pod_uid,json=proxyPodUid" json:"proxy_pod_uid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -432,6 +450,20 @@ func (x *TrafficSelect) GetRevision() bool {
 func (x *TrafficSelect) GetActivation() bool {
 	if x != nil && x.Activation != nil {
 		return *x.Activation
+	}
+	return false
+}
+
+func (x *TrafficSelect) GetProxyPod() bool {
+	if x != nil && x.ProxyPod != nil {
+		return *x.ProxyPod
+	}
+	return false
+}
+
+func (x *TrafficSelect) GetProxyPodUid() bool {
+	if x != nil && x.ProxyPodUid != nil {
+		return *x.ProxyPodUid
 	}
 	return false
 }
@@ -748,7 +780,7 @@ var File_wafl_traffic_svc_g_proto protoreflect.FileDescriptor
 
 const file_wafl_traffic_svc_g_proto_rawDesc = "" +
 	"\n" +
-	"\x18wafl/traffic_svc.g.proto\x12\x04wafl\x1a\torm.proto\x1a\x14wafl/app_svc.g.proto\x1a\x1ewafl/payday/tenant_svc.g.proto\x1a\x1awafl/placement_svc.g.proto\x1a\x12wafl/traffic.proto\"\xfa\x03\n" +
+	"\x18wafl/traffic_svc.g.proto\x12\x04wafl\x1a\torm.proto\x1a\x14wafl/app_svc.g.proto\x1a\x1ewafl/payday/tenant_svc.g.proto\x1a\x1awafl/placement_svc.g.proto\x1a\x12wafl/traffic.proto\"\xc9\x04\n" +
 	"\x11TrafficAddRequest\x12\x16\n" +
 	"\x02id\x18\x01 \x01(\fB\x06\xea\x82\x16\x02\x10@R\x02id\x12'\n" +
 	"\x06tenant\x18\x02 \x01(\v2\x0f.wafl.TenantRefR\x06tenant\x12\x1e\n" +
@@ -766,14 +798,16 @@ const file_wafl_traffic_svc_g_proto_rawDesc = "" +
 	"\brevision\x18\x15 \x01(\x04B\x05\xaa\x01\x02\b\x02R\brevision\x12%\n" +
 	"\n" +
 	"activation\x18\x16 \x01(\bB\x05\xaa\x01\x02\b\x02R\n" +
-	"activation\"d\n" +
+	"activation\x12\"\n" +
+	"\tproxy_pod\x18\x17 \x01(\tB\x05\xaa\x01\x02\b\x02R\bproxyPod\x12)\n" +
+	"\rproxy_pod_uid\x18\x18 \x01(\tB\x05\xaa\x01\x02\b\x02R\vproxyPodUid\"d\n" +
 	"\x11TrafficGetRequest\x12\"\n" +
 	"\x03ref\x18\x01 \x01(\v2\x10.wafl.TrafficRefR\x03ref\x12+\n" +
 	"\x06select\x18\x02 \x01(\v2\x13.wafl.TrafficSelectR\x06select\"-\n" +
 	"\n" +
 	"TrafficRef\x12\x18\n" +
 	"\x02id\x18\x01 \x01(\fB\x06\xea\x82\x16\x02\x10@H\x00R\x02idB\x05\n" +
-	"\x03key\"\xb3\x03\n" +
+	"\x03key\"\xf4\x03\n" +
 	"\rTrafficSelect\x12\x10\n" +
 	"\x03all\x18\x01 \x01(\bR\x03all\x12*\n" +
 	"\x06tenant\x18\x02 \x01(\v2\x12.wafl.TenantSelectR\x06tenant\x12!\n" +
@@ -791,7 +825,9 @@ const file_wafl_traffic_svc_g_proto_rawDesc = "" +
 	"\brevision\x18\x15 \x01(\bR\brevision\x12\x1e\n" +
 	"\n" +
 	"activation\x18\x16 \x01(\bR\n" +
-	"activation\"\x9c\x01\n" +
+	"activation\x12\x1b\n" +
+	"\tproxy_pod\x18\x17 \x01(\bR\bproxyPod\x12\"\n" +
+	"\rproxy_pod_uid\x18\x18 \x01(\bR\vproxyPodUid\"\x9c\x01\n" +
 	"\x12TrafficListRequest\x12-\n" +
 	"\afilters\x18\x01 \x03(\v2\x13.wafl.TrafficFilterR\afilters\x12\x19\n" +
 	"\x04size\x18\x02 \x01(\x05B\x05\xaa\x01\x02\b\x02R\x04size\x12\x1b\n" +

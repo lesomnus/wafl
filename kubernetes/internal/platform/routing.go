@@ -132,7 +132,7 @@ func (a *AppAPI) Wake(ctx context.Context, request *connect.Request[wf.AppWakeRe
 
 // App-only observers cover waiting demand; they never authorize an upstream
 // connection. The placement observer must be admitted before this one closes.
-func (t *Traffic) addWaiting(ctx context.Context, r *connect.Request[wf.TrafficAddRequest]) (*connect.Response[wf.Traffic], error) {
+func (t *Traffic) addWaiting(ctx context.Context, r *connect.Request[wf.TrafficAddRequest], owners []meta.OwnerReference) (*connect.Response[wf.Traffic], error) {
 	api := &AppAPI{Clients: t.Clients}
 	ns, err := api.tenant(ctx, r.Header())
 	if err != nil {
@@ -149,12 +149,10 @@ func (t *Traffic) addWaiting(ctx context.Context, r *connect.Request[wf.TrafficA
 	if a.GetDeletionTimestamp() != nil || spec.Scaling == nil && spec.Replicas == 0 {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("App is suspended or deleting"))
 	}
-	v := &wf.Traffic{Id: r.Msg.GetId(), Session: r.Msg.GetSession(), Tenant: &wf.Tenant{Id: ID(1, ns)}, App: &wf.App{Id: ID(10, string(a.GetUID()))}, Activation: true, Active: 1, Started: 1, DateSeen: uint64(time.Now().UnixMilli())}
-	cm := waitingRecord(t.Namespace, ns, a.GetName(), string(a.GetUID()), v)
-	if err = t.createWaiting(ctx, cm, v); err != nil {
-		return nil, err
-	}
-	_, v, err = t.get(ctx, v.Id)
+	v := &wf.Traffic{Id: r.Msg.GetId(), Session: r.Msg.GetSession(), Tenant: &wf.Tenant{Id: ID(1, ns)}, App: &wf.App{Id: ID(10, string(a.GetUID()))}, Activation: true, Active: 1, Started: 1, DateSeen: uint64(time.Now().UnixMilli()), ProxyPod: r.Msg.ProxyPod, ProxyPodUid: r.Msg.ProxyPodUid}
+	v, err = t.create(ctx, waitingRecord(t.Namespace, ns, a.GetName(), string(a.GetUID()), v, owners), v, func(old *wf.Traffic) bool {
+		return old.Session == v.Session && old.Activation && UUID(old.App.GetId()) == UUID(v.App.Id)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -173,26 +171,12 @@ func (t *Traffic) addWaiting(ctx context.Context, r *connect.Request[wf.TrafficA
 		}
 	}
 	if waiting > uint64(limit) {
-		_, _ = t.update(ctx, v.Id, func(_ *core.ConfigMap, v *wf.Traffic) error { v.Active = 0; v.Closed = true; return nil })
+		_, _ = t.update(ctx, v.Id, func(r *trafficRecord) error { r.value.Active = 0; r.value.Closed = true; return nil })
 		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("activation queue full"))
 	}
 	return connect.NewResponse(v), nil
 }
 
-func waitingRecord(namespace, tenant, name, uid string, v *wf.Traffic) *core.ConfigMap {
-	return &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: trafficName(v.Id), Namespace: namespace, Labels: map[string]string{Managed: "true", Kind: "traffic", AppUID: uid}}, Data: map[string]string{"value": trafficData(v), "namespace": tenant, "app": name}}
-}
-func (t *Traffic) createWaiting(ctx context.Context, cm *core.ConfigMap, v *wf.Traffic) error {
-	_, err := t.Clients.Kube.CoreV1().ConfigMaps(t.Namespace).Create(ctx, cm, meta.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
-		_, old, e := t.get(ctx, v.Id)
-		if e != nil {
-			return e
-		}
-		if old.Session != v.Session || !old.Activation || UUID(old.App.GetId()) != UUID(v.App.Id) {
-			return connect.NewError(connect.CodeFailedPrecondition, errors.New("observer identity differs"))
-		}
-		return nil
-	}
-	return err
+func waitingRecord(namespace, tenant, name, uid string, v *wf.Traffic, owners []meta.OwnerReference) *core.ConfigMap {
+	return legacyRecord(namespace, v, map[string]string{Managed: "true", Kind: "traffic", AppUID: uid}, map[string]string{"namespace": tenant, "app": name}, owners)
 }

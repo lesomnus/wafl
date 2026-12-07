@@ -11,6 +11,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	appslisters "k8s.io/client-go/listers/apps/v1"
@@ -35,13 +36,16 @@ type caches struct {
 	slices                  discoverylisters.EndpointSliceLister
 	snapshots               corelisters.SecretLister    // managed Secret snapshots
 	sources                 cache.SharedIndexInformer   // Secret metadata, never values
-	configMaps              corelisters.ConfigMapLister // system namespace
+	configMaps              corelisters.ConfigMapLister // system namespace; legacy traffic records
+	observers               cache.SharedIndexInformer   // system namespace
 	system                  corelisters.PodLister       // proxy and runner Pods
 	nodes                   corelisters.NodeLister
 	cluster, managed, owned informers.SharedInformerFactory
 	namespaced, runtime     informers.SharedInformerFactory
 	shared                  []cache.InformerSynced
 	metadata                metadata.Interface
+	dynamic                 dynamic.Interface
+	namespace               string
 }
 
 func newCaches(c *Clients, namespace string) *caches {
@@ -55,6 +59,8 @@ func newCaches(c *Clients, namespace string) *caches {
 		namespaced: informers.NewSharedInformerFactoryWithOptions(c.Kube, 0, informers.WithNamespace(namespace)),
 		runtime:    informers.NewSharedInformerFactoryWithOptions(c.Kube, 0, selector(Runtime+"=wasmtime")),
 		metadata:   c.Metadata,
+		dynamic:    c.Dynamic,
+		namespace:  namespace,
 	}
 	k.apps = dynamicinformer.NewFilteredDynamicInformer(c.Dynamic, Apps, "", 0, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc, "uid": func(o any) ([]string, error) {
 		return []string{string(o.(meta.Object).GetUID())}, nil
@@ -88,9 +94,11 @@ func (k *caches) lead(ctx context.Context) bool {
 	// from the API when its snapshot has to be created.
 	k.sources = metadatainformer.NewFilteredMetadataInformer(k.metadata, core.SchemeGroupVersion.WithResource("secrets"), "", 0, cache.Indexers{}, nil).Informer()
 	go k.sources.RunWithContext(ctx)
-	names := []string{"apps", "namespaces", "pods", "deployments", "replicasets", "services", "endpointslices", "secret snapshots", "configmaps", "system pods", "nodes", "secrets"}
+	k.observers = dynamicinformer.NewFilteredDynamicInformer(k.dynamic, Observers, k.namespace, 0, cache.Indexers{}, nil).Informer()
+	go k.observers.RunWithContext(ctx)
+	names := []string{"apps", "namespaces", "pods", "deployments", "replicasets", "services", "endpointslices", "secret snapshots", "configmaps", "system pods", "nodes", "secrets", "observers"}
 	synced := slices.Clip(k.shared)
-	for _, i := range []cache.SharedIndexInformer{deployments.Informer(), replicaSets.Informer(), services.Informer(), endpoints.Informer(), snapshots.Informer(), configMaps.Informer(), system.Informer(), nodes.Informer(), k.sources} {
+	for _, i := range []cache.SharedIndexInformer{deployments.Informer(), replicaSets.Informer(), services.Informer(), endpoints.Informer(), snapshots.Informer(), configMaps.Informer(), system.Informer(), nodes.Informer(), k.sources, k.observers} {
 		synced = append(synced, i.HasSynced)
 	}
 	k.startFactories(ctx)
@@ -111,6 +119,23 @@ func (k *caches) lead(ctx context.Context) bool {
 		}
 	}()
 	return cache.WaitForCacheSync(ctx.Done(), synced...)
+}
+
+// traffic merges cached Observers with cached legacy records. Callers that
+// must not miss a registration read the API instead.
+func (k *caches) traffic(set labels.Set) ([]*trafficRecord, error) {
+	selector := labels.SelectorFromSet(set)
+	observers := []*unstructured.Unstructured{}
+	for _, o := range k.observers.GetStore().List() {
+		if u := o.(*unstructured.Unstructured); selector.Matches(labels.Set(u.GetLabels())) {
+			observers = append(observers, u)
+		}
+	}
+	legacy, e := k.configMaps.ConfigMaps(k.namespace).List(selector)
+	if e != nil {
+		return nil, e
+	}
+	return mergeTraffic(observers, legacy)
 }
 
 func (c *Controller) activeApps() []unstructured.Unstructured {

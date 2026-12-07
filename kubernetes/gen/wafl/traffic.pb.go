@@ -39,6 +39,8 @@ type Traffic struct {
 	DateSeen      uint64                 `protobuf:"varint,20,opt,name=date_seen,json=dateSeen" json:"date_seen,omitempty"`
 	Revision      uint64                 `protobuf:"varint,21,opt,name=revision" json:"revision,omitempty"`
 	Activation    bool                   `protobuf:"varint,22,opt,name=activation" json:"activation,omitempty"`
+	ProxyPod      string                 `protobuf:"bytes,23,opt,name=proxy_pod,json=proxyPod" json:"proxy_pod,omitempty"`
+	ProxyPodUid   string                 `protobuf:"bytes,24,opt,name=proxy_pod_uid,json=proxyPodUid" json:"proxy_pod_uid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -171,11 +173,25 @@ func (x *Traffic) GetActivation() bool {
 	return false
 }
 
+func (x *Traffic) GetProxyPod() string {
+	if x != nil {
+		return x.ProxyPod
+	}
+	return ""
+}
+
+func (x *Traffic) GetProxyPodUid() string {
+	if x != nil {
+		return x.ProxyPodUid
+	}
+	return ""
+}
+
 var File_wafl_traffic_proto protoreflect.FileDescriptor
 
 const file_wafl_traffic_proto_rawDesc = "" +
 	"\n" +
-	"\x12wafl/traffic.proto\x12\x04wafl\x1a\fpayday.proto\x1a\torm.proto\x1a\x0ewafl/app.proto\x1a\x14wafl/placement.proto\x1a\x18wafl/payday/tenant.proto\"\xf5\x04\n" +
+	"\x12wafl/traffic.proto\x12\x04wafl\x1a\fpayday.proto\x1a\torm.proto\x1a\x0ewafl/app.proto\x1a\x14wafl/placement.proto\x1a\x18wafl/payday/tenant.proto\"\xc6\x05\n" +
 	"\aTraffic\x12\x1b\n" +
 	"\x02id\x18\x01 \x01(\fB\v\xea\x82\x16\a\x10@(\x01\x82\x01\x00R\x02id\x12,\n" +
 	"\x06tenant\x18\x02 \x01(\v2\f.wafl.TenantB\x06\xf2\x82\x16\x02@\x01R\x06tenant\x12#\n" +
@@ -193,7 +209,9 @@ const file_wafl_traffic_proto_rawDesc = "" +
 	"\brevision\x18\x15 \x01(\x04B\x06\xea\x82\x16\x02@\x01R\brevision\x12&\n" +
 	"\n" +
 	"activation\x18\x16 \x01(\bB\x06\xaa\xc1\x16\x02\x10\x01R\n" +
-	"activation:5\xca\xfc\x15\b\x12\x06\x82\x01\x00\x8a\x01\x00\x8a\xbb\x16%\b\r2\x1d\n" +
+	"activation\x12#\n" +
+	"\tproxy_pod\x18\x17 \x01(\tB\x06\xea\x82\x16\x02@\x01R\bproxyPod\x12*\n" +
+	"\rproxy_pod_uid\x18\x18 \x01(\tB\x06\xea\x82\x16\x02@\x01R\vproxyPodUid:5\xca\xfc\x15\b\x12\x06\x82\x01\x00\x8a\x01\x00\x8a\xbb\x16%\b\r2\x1d\n" +
 	"\x06\n" +
 	"\x04\n" +
 	"\x02id\x1a\x05\n" +

@@ -9,5 +9,8 @@ var Platform []byte
 //go:embed apps.json
 var Apps []byte
 
+//go:embed observers.json
+var Observers []byte
+
 //go:embed assets.yaml
 var Assets []byte

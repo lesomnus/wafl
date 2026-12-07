@@ -3,10 +3,11 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::time::Duration;
 
 #[derive(Debug)]
-pub(super) struct Rejected(pub u16);
+/// HTTP status and Connect error code of a rejected call.
+pub(super) struct Rejected(pub u16, pub String);
 impl std::fmt::Display for Rejected {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "controller returned {}", self.0)
+        write!(f, "controller returned {} {}", self.0, self.1)
     }
 }
 impl std::error::Error for Rejected {}
@@ -69,7 +70,13 @@ impl Control {
         let status = response.status();
         // Keep remote objects, manifests and environment values out of proxy logs.
         if !status.is_success() {
-            return Err(Rejected(status.as_u16()).into());
+            #[derive(serde::Deserialize)]
+            struct Error {
+                code: String,
+            }
+            let code = response.bytes().await.ok();
+            let code = code.and_then(|b| serde_json::from_slice::<Error>(&b).ok());
+            return Err(Rejected(status.as_u16(), code.map(|e| e.code).unwrap_or_default()).into());
         }
         serde_json::from_slice(&response.bytes().await?).context("invalid controller response")
     }

@@ -136,9 +136,11 @@ func TestObserverRegistrationFencesConcurrentDeletion(t *testing.T) {
 	p.Annotations[Endpoint] = "127.0.0.1:20000"
 	p.Labels[Placement] = UUID(placementID(p))
 	k := fake.NewClientset(p)
-	service := &Traffic{Clients: &Clients{Kube: k}, Namespace: "wafl-system"}
+	d := fakeDynamic()
+	service := &Traffic{Clients: &Clients{Kube: k, Dynamic: d}, Namespace: "wafl-system"}
 	// Delete after listing the candidate but before the post-registration GET.
-	k.PrependReactor("create", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
+	// The Observer is the last of the registration writes.
+	d.PrependReactor("create", "observers", func(action ktesting.Action) (bool, runtime.Object, error) {
 		copy := p.DeepCopy()
 		copy.DeletionTimestamp = Ptr(meta.Now())
 		if e := k.Tracker().Update(core.SchemeGroupVersion.WithResource("pods"), copy, "demo"); e != nil {
@@ -153,6 +155,12 @@ func TestObserverRegistrationFencesConcurrentDeletion(t *testing.T) {
 	}
 	if !result.Msg.Draining {
 		t.Fatal("admitted a gate after deletion")
+	}
+	if o, e := d.Resource(Observers).Namespace("wafl-system").Get(context.Background(), trafficName(id), meta.GetOptions{}); e != nil || o.Object["status"].(map[string]any)["draining"] != true {
+		t.Fatal("Observer does not record draining", e)
+	}
+	if v := legacyValue(t, k, id); !v.Draining || v.Closed {
+		t.Fatal("legacy marker does not record draining", v)
 	}
 	done, e := service.drained(context.Background(), string(p.UID))
 	if e != nil || done {
@@ -230,7 +238,7 @@ func TestTrafficPagingSelectionAndClosedGateCounters(t *testing.T) {
 	}
 	record := &wf.Traffic{Id: ID(13, "closed"), Closed: true, Active: 1, Started: 2, Sequence: 1}
 	cm := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: trafficName(record.Id), Namespace: "wafl-system"}, Data: map[string]string{"value": trafficData(record)}}
-	service := &Traffic{Clients: &Clients{Kube: fake.NewClientset(cm)}, Namespace: "wafl-system"}
+	service := &Traffic{Clients: &Clients{Kube: fake.NewClientset(cm), Dynamic: fakeDynamic()}, Namespace: "wafl-system"}
 	_, e = service.Report(context.Background(), connect.NewRequest(&wf.TrafficReportRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: record.Id}}, Sequence: 2, Closed: true, Started: 3, Active: 1}))
 	if connect.CodeOf(e) != connect.CodeFailedPrecondition {
 		t.Fatalf("closed observer admitted another request: %v", e)

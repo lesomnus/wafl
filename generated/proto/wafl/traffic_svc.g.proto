@@ -37,6 +37,8 @@ message TrafficAddRequest {
   uint64 date_seen = 20 [features.field_presence = IMPLICIT];
   uint64 revision = 21 [features.field_presence = IMPLICIT];
   bool activation = 22 [features.field_presence = IMPLICIT];
+  string proxy_pod = 23 [features.field_presence = IMPLICIT];
+  string proxy_pod_uid = 24 [features.field_presence = IMPLICIT];
 }
 
 message TrafficGetRequest {
@@ -65,6 +67,8 @@ message TrafficSelect {
   bool date_seen = 20;
   bool revision = 21;
   bool activation = 22;
+  bool proxy_pod = 23;
+  bool proxy_pod_uid = 24;
 }
 
 message TrafficListRequest {

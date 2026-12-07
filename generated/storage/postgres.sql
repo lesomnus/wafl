@@ -202,7 +202,9 @@ CREATE TABLE "pd_wafl__Traffic" (
   "f19" BOOLEAN NOT NULL,
   "f20" TEXT NOT NULL,
   "f21" TEXT NOT NULL,
-  "f22" BOOLEAN NOT NULL
+  "f22" BOOLEAN NOT NULL,
+  "f23" TEXT NOT NULL,
+  "f24" TEXT NOT NULL
 );
 CREATE INDEX "pd_wafl__Access__access" ON "pd_wafl__Access" ("f2", "f15");
 CREATE INDEX "pd_wafl__Access__by_actor" ON "pd_wafl__Access" ("f8", "f15");

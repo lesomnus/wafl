@@ -1456,6 +1456,20 @@
           "json": "activation",
           "number": 22,
           "kind": "BOOL"
+        },
+        {
+          "name": "proxy_pod",
+          "json": "proxyPod",
+          "number": 23,
+          "kind": "STRING",
+          "immutable": true
+        },
+        {
+          "name": "proxy_pod_uid",
+          "json": "proxyPodUid",
+          "number": 24,
+          "kind": "STRING",
+          "immutable": true
         }
       ],
       "indexes": []

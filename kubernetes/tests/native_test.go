@@ -548,6 +548,7 @@ func TestNativePlatform(t *testing.T) {
 	})
 	s.tcp(t)
 	s.lifecycle(t)
+	s.proxyLoss(t)
 }
 func (s *suite) openStream(name string) (*http.Response, *io.PipeWriter, error) {
 	r, w := io.Pipe()

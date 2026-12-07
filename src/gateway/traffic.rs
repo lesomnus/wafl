@@ -57,7 +57,12 @@ pub(super) struct Gate {
     changed: Notify,
 }
 impl Gate {
-    pub fn new(tenant: &str, placement: Option<Vec<u8>>, app: &[u8]) -> Arc<Self> {
+    pub fn new(
+        tenant: &str,
+        placement: Option<Vec<u8>>,
+        app: &[u8],
+        pod: Option<&(String, String)>,
+    ) -> Arc<Self> {
         let mut id = *uuid::Uuid::new_v4().as_bytes();
         id[6] = (id[6] & 15) | 0x80;
         id[8] = 0x80;
@@ -68,6 +73,12 @@ impl Gate {
             request["placement"] = json!({"id":STANDARD.encode(p)});
         } else {
             request["app"] = json!({"id":STANDARD.encode(app)});
+        }
+        // The controller makes this Pod own the observer; Kubernetes collects
+        // it once the Pod object is deleted.
+        if let Some((name, uid)) = pod {
+            request["proxyPod"] = json!(name);
+            request["proxyPodUid"] = json!(uid);
         }
         Arc::new(Self {
             failure: AtomicU16::new(503),
@@ -120,15 +131,42 @@ impl Gate {
             tokio::select! { _ = notify => {}, _ = tokio::time::sleep(Duration::from_millis(100)) => {} }
         }
     }
+    /// A controller that cannot verify this proxy's Pod refuses the owner with
+    /// invalid_argument, and nothing is stored. Register without an owner then,
+    /// as a proxy without the downward API would. Every gate tries the owner
+    /// again, so ownership starts once every controller accepts it.
+    async fn add(&self, control: &Control) -> anyhow::Result<Traffic> {
+        let result = control
+            .rpc::<Traffic>("TrafficService/Add", &self.tenant, &self.request)
+            .await;
+        let refused = result
+            .as_ref()
+            .err()
+            .and_then(|e| e.downcast_ref::<Rejected>());
+        if !refused.is_some_and(|r| r.1 == "invalid_argument")
+            || self.request.get("proxyPod").is_none()
+        {
+            return result;
+        }
+        log::warn!(
+            "observer {} registered without its proxy Pod owner",
+            self.id
+        );
+        let mut plain = self.request.clone();
+        if let Some(fields) = plain.as_object_mut() {
+            fields.remove("proxyPod");
+            fields.remove("proxyPodUid");
+        }
+        control
+            .rpc::<Traffic>("TrafficService/Add", &self.tenant, &plain)
+            .await
+    }
     pub async fn run(self: Arc<Self>, control: Control) {
         // This task owns registration through completion, even when the request
         // which created the gate is cancelled while Add is in flight.
         let mut uncertain = false;
         loop {
-            match control
-                .rpc::<Traffic>("TrafficService/Add", &self.tenant, &self.request)
-                .await
-            {
+            match self.add(&control).await {
                 Ok(value) => {
                     let mut c = self.counts.lock().unwrap();
                     c.registered = true;
@@ -252,7 +290,7 @@ impl Drop for Waiting {
 mod tests {
     use super::*;
     fn registered() -> Arc<Gate> {
-        let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16]);
+        let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16], None);
         gate.counts.lock().unwrap().registered = true;
         gate
     }
@@ -287,6 +325,63 @@ mod tests {
         let m = gate.measure();
         assert_eq!((m.active, m.started, m.closed), (1, 2, true));
         assert!(gate.enter().is_none(), "a closed gate admitted a request");
+    }
+    #[test]
+    fn registration_names_the_proxy_pod() {
+        let pod = ("wafl-proxy-0".to_string(), "uid".to_string());
+        let gate = Gate::new("default", None, &[10; 16], Some(&pod));
+        assert_eq!(gate.request["proxyPod"], "wafl-proxy-0");
+        assert_eq!(gate.request["proxyPodUid"], "uid");
+        let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16], None);
+        assert!(gate.request.get("proxyPod").is_none());
+    }
+    // A controller that refuses the proxy Pod fields still registers the gate
+    // without them; the next gate offers them again.
+    #[tokio::test]
+    async fn registration_without_owner_after_refusal() {
+        use paydirt_server::axum::{self, Json, http::StatusCode, routing::post};
+        let bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen = bodies.clone();
+        let router = axum::Router::new()
+            .route(
+                "/wafl.TrafficService/Add",
+                post(move |Json(body): Json<Value>| {
+                    let seen = seen.clone();
+                    async move {
+                        seen.lock().unwrap().push(body.clone());
+                        if body.get("proxyPod").is_some() {
+                            return (StatusCode::BAD_REQUEST, Json(json!({"code":"invalid_argument","message":"unknown proxy Pod"})));
+                        }
+                        (StatusCode::OK, Json(json!({"id":body["id"],"session":body["session"]})))
+                    }
+                }),
+            )
+            .route(
+                "/wafl.TrafficService/Report",
+                post(|Json(body): Json<Value>| async move { Json(json!({"id":body["ref"]["id"]})) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let control = Control::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let pod = ("wafl-proxy-0".to_string(), "uid".to_string());
+        for n in 1..=2 {
+            let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16], Some(&pod));
+            tokio::spawn(gate.clone().run(control.clone()));
+            let ready = tokio::time::timeout(Duration::from_secs(5), gate.ready()).await;
+            assert_eq!(ready.ok(), Some(true), "gate {n} did not register");
+            assert!(gate.enter().is_some(), "gate {n} refused traffic");
+            let bodies = bodies.lock().unwrap();
+            assert_eq!(bodies.len(), 2 * n);
+            assert_eq!(
+                bodies[2 * n - 2]["proxyPod"],
+                "wafl-proxy-0",
+                "gate {n} did not offer its owner"
+            );
+            let retry = &bodies[2 * n - 1];
+            assert!(retry.get("proxyPod").is_none() && retry.get("proxyPodUid").is_none());
+            assert_eq!(retry["id"], bodies[2 * n - 2]["id"]);
+            gate.close();
+        }
     }
     #[test]
     fn measure_does_not_double_count_busy_time() {

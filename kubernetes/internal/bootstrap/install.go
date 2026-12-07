@@ -83,8 +83,10 @@ func installPlatform(ctx context.Context, o *options, image string, dev bool) er
 			}
 		}
 	}
-	if e = apply(ctx, c, install.Apps); e != nil {
-		return e
+	for _, crd := range [][]byte{install.Apps, install.Observers} {
+		if e = apply(ctx, c, crd); e != nil {
+			return e
+		}
 	}
 	manifest := strings.ReplaceAll(string(install.Platform), "ghcr.io/lesomnus/wafl:latest", image)
 	manifest = strings.ReplaceAll(manifest, "wafl-system", o.system)

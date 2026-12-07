@@ -35,6 +35,10 @@ pub struct TrafficAddRequestView<'a> {
     pub revision: u64,
     /// Field 22: `activation`
     pub activation: bool,
+    /// Field 23: `proxy_pod`
+    pub proxy_pod: &'a str,
+    /// Field 24: `proxy_pod_uid`
+    pub proxy_pod_uid: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for TrafficAddRequestView<'a> {
@@ -204,6 +208,20 @@ impl<'a> ::buffa::MessageView<'a> for TrafficAddRequestView<'a> {
                 )?;
                 view.activation = ::buffa::types::decode_bool(&mut cur)?;
             }
+            23u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.proxy_pod = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            24u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.proxy_pod_uid = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -261,6 +279,8 @@ impl<'a> ::buffa::MessageView<'a> for TrafficAddRequestView<'a> {
             date_seen: self.date_seen,
             revision: self.revision,
             activation: self.activation,
+            proxy_pod: self.proxy_pod.to_string(),
+            proxy_pod_uid: self.proxy_pod_uid.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -329,6 +349,13 @@ impl<'a> ::buffa::ViewEncode<'a> for TrafficAddRequestView<'a> {
         if self.activation {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if !self.proxy_pod.is_empty() {
+            size += 2u32 + ::buffa::types::string_encoded_len(&self.proxy_pod) as u32;
+        }
+        if !self.proxy_pod_uid.is_empty() {
+            size
+                += 2u32 + ::buffa::types::string_encoded_len(&self.proxy_pod_uid) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -384,6 +411,12 @@ impl<'a> ::buffa::ViewEncode<'a> for TrafficAddRequestView<'a> {
         }
         if self.activation {
             ::buffa::types::put_bool_field(22u32, self.activation, buf);
+        }
+        if !self.proxy_pod.is_empty() {
+            ::buffa::types::put_string_field(23u32, &self.proxy_pod, buf);
+        }
+        if !self.proxy_pod_uid.is_empty() {
+            ::buffa::types::put_string_field(24u32, &self.proxy_pod_uid, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -477,6 +510,12 @@ impl<'__a> ::serde::Serialize for TrafficAddRequestView<'__a> {
         }
         if self.activation {
             __map.serialize_entry("activation", &self.activation)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.proxy_pod) {
+            __map.serialize_entry("proxyPod", self.proxy_pod)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.proxy_pod_uid) {
+            __map.serialize_entry("proxyPodUid", self.proxy_pod_uid)?;
         }
         __map.end()
     }
@@ -646,6 +685,16 @@ impl TrafficAddRequestOwnedView {
     #[must_use]
     pub fn activation(&self) -> bool {
         self.0.reborrow().activation
+    }
+    /// Field 23: `proxy_pod`
+    #[must_use]
+    pub fn proxy_pod(&self) -> &'_ str {
+        self.0.reborrow().proxy_pod
+    }
+    /// Field 24: `proxy_pod_uid`
+    #[must_use]
+    pub fn proxy_pod_uid(&self) -> &'_ str {
+        self.0.reborrow().proxy_pod_uid
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<TrafficAddRequestView<'static>>>
@@ -1314,6 +1363,10 @@ pub struct TrafficSelectView<'a> {
     pub revision: ::core::option::Option<bool>,
     /// Field 22: `activation`
     pub activation: ::core::option::Option<bool>,
+    /// Field 23: `proxy_pod`
+    pub proxy_pod: ::core::option::Option<bool>,
+    /// Field 24: `proxy_pod_uid`
+    pub proxy_pod_uid: ::core::option::Option<bool>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for TrafficSelectView<'a> {
@@ -1483,6 +1536,20 @@ impl<'a> ::buffa::MessageView<'a> for TrafficSelectView<'a> {
                 )?;
                 view.activation = Some(::buffa::types::decode_bool(&mut cur)?);
             }
+            23u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.proxy_pod = Some(::buffa::types::decode_bool(&mut cur)?);
+            }
+            24u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.proxy_pod_uid = Some(::buffa::types::decode_bool(&mut cur)?);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -1540,6 +1607,8 @@ impl<'a> ::buffa::MessageView<'a> for TrafficSelectView<'a> {
             date_seen: self.date_seen,
             revision: self.revision,
             activation: self.activation,
+            proxy_pod: self.proxy_pod,
+            proxy_pod_uid: self.proxy_pod_uid,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -1608,6 +1677,12 @@ impl<'a> ::buffa::ViewEncode<'a> for TrafficSelectView<'a> {
         if self.activation.is_some() {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if self.proxy_pod.is_some() {
+            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        if self.proxy_pod_uid.is_some() {
+            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -1663,6 +1738,12 @@ impl<'a> ::buffa::ViewEncode<'a> for TrafficSelectView<'a> {
         }
         if let Some(v) = self.activation {
             ::buffa::types::put_bool_field(22u32, v, buf);
+        }
+        if let Some(v) = self.proxy_pod {
+            ::buffa::types::put_bool_field(23u32, v, buf);
+        }
+        if let Some(v) = self.proxy_pod_uid {
+            ::buffa::types::put_bool_field(24u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1732,6 +1813,12 @@ impl<'__a> ::serde::Serialize for TrafficSelectView<'__a> {
         }
         if let ::core::option::Option::Some(__v) = self.activation {
             __map.serialize_entry("activation", &__v)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.proxy_pod {
+            __map.serialize_entry("proxyPod", &__v)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.proxy_pod_uid {
+            __map.serialize_entry("proxyPodUid", &__v)?;
         }
         __map.end()
     }
@@ -1899,6 +1986,16 @@ impl TrafficSelectOwnedView {
     #[must_use]
     pub fn activation(&self) -> ::core::option::Option<bool> {
         self.0.reborrow().activation
+    }
+    /// Field 23: `proxy_pod`
+    #[must_use]
+    pub fn proxy_pod(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().proxy_pod
+    }
+    /// Field 24: `proxy_pod_uid`
+    #[must_use]
+    pub fn proxy_pod_uid(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().proxy_pod_uid
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<TrafficSelectView<'static>>>

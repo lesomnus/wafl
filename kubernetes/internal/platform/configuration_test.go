@@ -1,16 +1,14 @@
 package platform
 
 import (
-	"connectrpc.com/connect"
 	"context"
+	"testing"
+
+	"connectrpc.com/connect"
 	wf "github.com/lesomnus/wafl/kubernetes/gen/wafl"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
-	"testing"
 )
 
 func TestProxyRoutingAndWake(t *testing.T) {
@@ -20,7 +18,7 @@ func TestProxyRoutingAndWake(t *testing.T) {
 	a.Object["spec"].(map[string]any)["scaling"] = map[string]any{"min": int64(0), "max": int64(2), "waiting": int64(1)}
 	spec.Replicas = 0
 	d := deployment(a, spec, nil)
-	clients := &Clients{Kube: fake.NewClientset(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "demo"}}), Dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{Apps: "AppList"}, a)}
+	clients := &Clients{Kube: fake.NewClientset(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "demo"}}), Dynamic: fakeDynamic(a)}
 	c := &Controller{Clients: clients, Namespace: "wafl-system"}
 	cached(t, c, false)
 	snapshot := c.routing()

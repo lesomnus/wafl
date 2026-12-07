@@ -17,6 +17,7 @@ import (
 	"github.com/lesomnus/wafl/kubernetes/internal/platform"
 	"google.golang.org/protobuf/encoding/protojson"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func tcpConnect(address, greeting string) (*net.TCPConn, error) {
@@ -132,21 +133,49 @@ func (s *suite) tcp(t *testing.T) {
 		// Deletion requests route withdrawal; it is not an acknowledgement from
 		// every proxy. Wait for its closed gate while the original connection
 		// stays active, then require all new connections to use the replacement.
+		selector := meta.ListOptions{LabelSelector: platform.Kind + "=traffic," + platform.PodUID + "=" + string(oldPod.UID)}
 		eventually(t, "proxy acknowledged TCP withdrawal without dropping the stream", 10*time.Second, func() bool {
-			records, err := s.c.Kube.CoreV1().ConfigMaps("wafl-system").List(s.ctx, meta.ListOptions{LabelSelector: platform.Kind + "=traffic," + platform.PodUID + "=" + string(oldPod.UID)})
+			records, err := s.c.Dynamic.Resource(platform.Observers).Namespace("wafl-system").List(s.ctx, selector)
 			if err != nil || len(records.Items) == 0 {
 				return false
 			}
-			active := uint32(0)
+			active := int64(0)
 			for _, record := range records.Items {
-				var observation wf.Traffic
-				if protojson.Unmarshal([]byte(record.Data["value"]), &observation) != nil || !observation.Closed {
+				closed, _, _ := unstructured.NestedBool(record.Object, "status", "closed")
+				n, _, _ := unstructured.NestedInt64(record.Object, "status", "active")
+				if !closed {
 					return false
 				}
-				active += observation.Active
+				active += n
 			}
 			return active == 1
 		})
+		// The registering proxy Pod owns each Observer, and the legacy marker
+		// read by older nodes still holds the execution while a stream is open.
+		records, err := s.c.Dynamic.Resource(platform.Observers).Namespace("wafl-system").List(s.ctx, selector)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, record := range records.Items {
+			owners := record.GetOwnerReferences()
+			if len(owners) != 1 || owners[0].Kind != "Pod" {
+				t.Fatal("Observer is not owned by its proxy Pod", owners)
+			}
+			proxy, err := s.c.Kube.CoreV1().Pods("wafl-system").Get(s.ctx, owners[0].Name, meta.GetOptions{})
+			if err != nil || proxy.UID != owners[0].UID || proxy.Labels["app.kubernetes.io/component"] != "proxy" {
+				t.Fatal("Observer owner is not a live proxy Pod", err)
+			}
+		}
+		legacy, err := s.c.Kube.CoreV1().ConfigMaps("wafl-system").List(s.ctx, selector)
+		if err != nil || len(legacy.Items) != len(records.Items) {
+			t.Fatal("legacy markers do not match Observers", err)
+		}
+		for _, record := range legacy.Items {
+			var observation wf.Traffic
+			if err := protojson.Unmarshal([]byte(record.Data["value"]), &observation); err != nil || observation.Closed && observation.Active == 0 {
+				t.Fatal("legacy marker released an execution with an open stream", err)
+			}
+		}
 		current, err := tcpConnect(address(0), "new:8080\n")
 		if err != nil {
 			t.Fatal(err)

@@ -425,5 +425,9 @@
         f21 -> Text,
         /// wafl.Traffic.activation
         f22 -> Bool,
+        /// wafl.Traffic.proxy_pod
+        f23 -> Text,
+        /// wafl.Traffic.proxy_pod_uid
+        f24 -> Text,
     }
 }

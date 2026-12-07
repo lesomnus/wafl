@@ -23,9 +23,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 )
@@ -33,7 +31,7 @@ import (
 func apiFixture(t *testing.T) (*Clients, waflconnect.AppServiceClient) {
 	t.Helper()
 	k := fake.NewClientset(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "demo"}}, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "other"}})
-	d := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{Apps: "AppList"})
+	d := fakeDynamic()
 	d.PrependReactor("create", "apps", func(action ktesting.Action) (bool, runtime.Object, error) {
 		object := action.(ktesting.CreateAction).GetObject().(*unstructured.Unstructured)
 		object.SetUID(types.UID("uid-" + object.GetNamespace() + "-" + object.GetName()))

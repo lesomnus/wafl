@@ -25,12 +25,17 @@ import (
 	"k8s.io/client-go/util/workqueue"
 )
 
+// fakeDynamic serves the WAFL custom resources.
+func fakeDynamic(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
+	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{Apps: "AppList", Observers: "ObserverList"}, objects...)
+}
+
 // cached starts the informers a replica runs; leader adds the leader's
 // informers and event handlers. Without a dynamic client no App exists.
 func cached(t *testing.T, c *Controller, leader bool) {
 	t.Helper()
 	if c.Clients.Dynamic == nil {
-		c.Clients.Dynamic = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{Apps: "AppList"})
+		c.Clients.Dynamic = fakeDynamic()
 	}
 	if c.Clients.Metadata == nil {
 		c.Clients.Metadata = mirrorSecrets(t, c.Clients.Kube.(*fake.Clientset))
@@ -125,7 +130,7 @@ func steadyFixture(t *testing.T) (*Controller, *fake.Clientset, *dynamicfake.Fak
 	proxy := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "proxy", Namespace: "wafl-system", UID: "proxy", Labels: map[string]string{"app.kubernetes.io/part-of": "wafl", "app.kubernetes.io/component": "proxy"}}, Status: core.PodStatus{PodIP: "10.0.0.9", Conditions: []core.PodCondition{{Type: core.PodReady, Status: core.ConditionTrue}}}}
 	source := &core.Secret{ObjectMeta: meta.ObjectMeta{Name: "source", Namespace: "demo", UID: "source", ResourceVersion: "1"}, Data: map[string][]byte{"token": []byte("value")}}
 	kube := fake.NewClientset(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "demo"}}, proxy, source)
-	dynamic := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{Apps: "AppList"}, a)
+	dynamic := fakeDynamic(a)
 	c := &Controller{Clients: &Clients{Kube: kube, Dynamic: dynamic}, Namespace: "wafl-system"}
 	c.Traffic = &Traffic{Clients: c.Clients, Namespace: c.Namespace}
 	return c, kube, dynamic
@@ -246,25 +251,40 @@ func TestOwnedObjectEventEnqueuesApp(t *testing.T) {
 // Deployment watch delivers first, the cached traffic misses that observer;
 // scale-down must be confirmed against the API.
 func TestScaleDownConfirmsTrafficWithAPI(t *testing.T) {
-	a, _ := fixture()
-	a.Object["spec"].(map[string]any)["scaling"] = map[string]any{"min": int64(0), "max": int64(2), "target": int64(1)}
-	old := time.Now().Add(-time.Hour).UnixMilli()
-	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: appName(a), Namespace: "demo", Annotations: map[string]string{Group + "/scale": fmt.Sprintf(`{"Date":%d,"Activity":%d,"Change":%d}`, old, old, old)}}, Spec: apps.DeploymentSpec{Replicas: Ptr(int32(1))}}
-	kube := fake.NewClientset(d)
-	kube.PrependWatchReactor("configmaps", func(ktesting.Action) (bool, watch.Interface, error) { return true, watch.NewFake(), nil })
-	c := &Controller{Clients: &Clients{Kube: kube}, Namespace: "wafl-system"}
-	c.Traffic = &Traffic{Clients: c.Clients, Namespace: c.Namespace}
-	cached(t, c, true)
-	v := &wf.Traffic{Id: ID(13, "wait"), Session: "proxy", App: &wf.App{Id: ID(10, string(a.GetUID()))}, Activation: true, Active: 1, Started: 1, DateSeen: uint64(time.Now().UnixMilli())}
-	if _, e := kube.CoreV1().ConfigMaps(c.Namespace).Create(context.Background(), waitingRecord(c.Namespace, "demo", a.GetName(), string(a.GetUID()), v), meta.CreateOptions{}); e != nil {
-		t.Fatal(e)
-	}
-	if e := c.scale(context.Background(), a, d); e != nil {
-		t.Fatal(e)
-	}
-	current, _ := kube.AppsV1().Deployments("demo").Get(context.Background(), d.Name, meta.GetOptions{})
-	if *current.Spec.Replicas != 1 {
-		t.Fatal("scaled down while a waiting observer was open")
+	// A legacy record is written by an older controller. An Observer is created
+	// without status, as the API server stores it, and still counts as waiting.
+	for _, observer := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "observer"}[observer], func(t *testing.T) {
+			a, _ := fixture()
+			a.Object["spec"].(map[string]any)["scaling"] = map[string]any{"min": int64(0), "max": int64(2), "target": int64(1)}
+			old := time.Now().Add(-time.Hour).UnixMilli()
+			d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: appName(a), Namespace: "demo", Annotations: map[string]string{Group + "/scale": fmt.Sprintf(`{"Date":%d,"Activity":%d,"Change":%d}`, old, old, old)}}, Spec: apps.DeploymentSpec{Replicas: Ptr(int32(1))}}
+			kube := fake.NewClientset(d)
+			dynamic := fakeDynamic()
+			kube.PrependWatchReactor("configmaps", func(ktesting.Action) (bool, watch.Interface, error) { return true, watch.NewFake(), nil })
+			dynamic.PrependWatchReactor("observers", func(ktesting.Action) (bool, watch.Interface, error) { return true, watch.NewFake(), nil })
+			c := &Controller{Clients: &Clients{Kube: kube, Dynamic: dynamic}, Namespace: "wafl-system"}
+			c.Traffic = &Traffic{Clients: c.Clients, Namespace: c.Namespace}
+			cached(t, c, true)
+			v := &wf.Traffic{Id: ID(13, "wait"), Session: "proxy", App: &wf.App{Id: ID(10, string(a.GetUID()))}, Activation: true, Active: 1, Started: 1, DateSeen: uint64(time.Now().UnixMilli())}
+			cm := waitingRecord(c.Namespace, "demo", a.GetName(), string(a.GetUID()), v, nil)
+			var e error
+			if observer {
+				_, e = dynamic.Resource(Observers).Namespace(c.Namespace).Create(context.Background(), observerObject(cm, v), meta.CreateOptions{})
+			} else {
+				_, e = kube.CoreV1().ConfigMaps(c.Namespace).Create(context.Background(), cm, meta.CreateOptions{})
+			}
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e := c.scale(context.Background(), a, d); e != nil {
+				t.Fatal(e)
+			}
+			current, _ := kube.AppsV1().Deployments("demo").Get(context.Background(), d.Name, meta.GetOptions{})
+			if *current.Spec.Replicas != 1 {
+				t.Fatal("scaled down while a waiting observer was open")
+			}
+		})
 	}
 }
 
