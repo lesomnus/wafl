@@ -44,6 +44,8 @@ type trafficRecord struct {
 	observer *unstructured.Unstructured
 	legacy   *core.ConfigMap
 	value    *wf.Traffic
+	// Set by fn of update when the change is not to be stored.
+	transient bool
 	// The execution Pod a placement observer gates.
 	namespace, pod, uid string
 }
@@ -98,8 +100,9 @@ func observerObject(cm *core.ConfigMap, v *wf.Traffic) *unstructured.Unstructure
 
 // Every status write carries every field. The API server drops status on
 // create, so an absent status is a registration that was never updated.
-// The counters are transitional; they leave status once the leader pulls them
-// from the proxies.
+// The counters are transitional. For an observer owned by a proxy Pod they
+// are a snapshot taken at its last lifecycle transition; the leader pulls the
+// live values from the proxy.
 func observerStatus(v *wf.Traffic) map[string]any {
 	return map[string]any{"draining": v.Draining, "closed": v.Closed, "sequence": int64(v.Sequence), "active": int64(v.Active), "started": int64(v.Started), "busyMs": int64(v.BusyMs), "dateSeen": int64(v.DateSeen)}
 }
@@ -266,7 +269,7 @@ func (t *Traffic) update(ctx context.Context, id []byte, fn func(*trafficRecord)
 		// A closure acknowledged again is re-marked: the ConfigMap write of the
 		// first acknowledgement may have failed after the status write.
 		mark = !before.Draining && result.Draining || final(result)
-		if proto.Equal(before, result) {
+		if r.transient || proto.Equal(before, result) {
 			return nil
 		}
 		if e = unstructured.SetNestedField(o.Object, observerStatus(result), "status"); e != nil {
@@ -466,8 +469,13 @@ func (t *Traffic) List(ctx context.Context, r *connect.Request[wf.TrafficListReq
 	return trafficPage(r.Msg, trafficValues(items))
 }
 
-// Report still writes the counters to Observer status on every call until the
-// leader pulls them from the proxies instead.
+// Report stores counters only for observers without a proxy Pod owner and for
+// records only an older controller wrote; the leader cannot reach their
+// proxy. The leader pulls the counters of an owned observer from its owner,
+// so Report writes that Observer only on a lifecycle transition: draining,
+// closed, and closed with no active stream. The counters it reports are
+// stored along with the transition, which keeps later reports ordered and a
+// closed gate's active streams visible to drain.
 func (t *Traffic) Report(ctx context.Context, r *connect.Request[wf.TrafficReportRequest]) (*connect.Response[wf.Traffic], error) {
 	m := r.Msg
 	v, e := t.update(ctx, m.GetRef().GetId(), func(r *trafficRecord) error {
@@ -478,6 +486,7 @@ func (t *Traffic) Report(ctx context.Context, r *connect.Request[wf.TrafficRepor
 		if m.Sequence <= v.Sequence {
 			return nil
 		}
+		before := clone(v)
 		if final(v) {
 			return nil
 		}
@@ -500,6 +509,7 @@ func (t *Traffic) Report(ctx context.Context, r *connect.Request[wf.TrafficRepor
 		v.BusyMs = m.BusyMs
 		v.Closed = m.Closed
 		v.DateSeen = uint64(time.Now().UnixMilli())
+		r.transient = r.observer != nil && v.ProxyPodUid != "" && before.Draining == v.Draining && before.Closed == v.Closed && !final(v)
 		return nil
 	})
 	if e != nil {
