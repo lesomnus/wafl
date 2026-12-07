@@ -288,6 +288,7 @@ func (s *suite) lifecycle(t *testing.T) {
 	if !t.Run("unscheduled_scale_down", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		app := s.add("pending", map[string]any{"replicas": int64(1), "manifest": map[string]any{"bundle": s.bundle("grpc-a"), "protocol": "h2c", "memoryBytes": s.spreadMemory() * 4}})
 		eventually(t, "capacity leaves an unassigned Pod", 30*time.Second, func() bool {
 			pods := s.pods(app)
@@ -302,6 +303,7 @@ func (s *suite) lifecycle(t *testing.T) {
 	if !t.Run("binary_update_and_rollback", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		a, b := s.bundle("grpc-a"), s.bundle("grpc-b")
 		if a["digest"] == b["digest"] {
 			t.Fatal("binary versions must have different digests")
@@ -332,6 +334,7 @@ func (s *suite) lifecycle(t *testing.T) {
 	if !t.Run("runner_scale_out_and_in", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		s.runners(2)
 		app := s.add("runner-scale", map[string]any{"replicas": int64(2), "manifest": map[string]any{"bundle": s.bundle("grpc-a"), "protocol": "h2c", "memoryBytes": s.spreadMemory()}, "readiness": map[string]any{"grpc": ""}})
 		s.executions(app, 2)
@@ -374,6 +377,7 @@ func (s *suite) lifecycle(t *testing.T) {
 	t.Run("runner_provider_image_upgrade", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		baseline := os.Getenv("WAFL_TEST_BASELINE_IMAGE")
 		if baseline == "" {
 			t.Fatal("WAFL_TEST_BASELINE_IMAGE is required; use scripts/test-kubernetes.sh")
@@ -449,6 +453,7 @@ func (s *suite) proxyLoss(t *testing.T) {
 	t.Run("proxy_pod_loss_releases_execution", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		app := s.add("orphan", map[string]any{"replicas": int64(1), "manifest": map[string]any{"bundle": s.bundle("grpc-a"), "protocol": "h2c"}, "readiness": map[string]any{"grpc": ""}})
 		old := s.executions(app, 1)[0]
 		s.stream("orphan", "a")

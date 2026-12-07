@@ -57,6 +57,7 @@ func (s *suite) tcp(t *testing.T) {
 	t.Run("tcp_first_connection_rollout_scaling_and_half_close", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		if s.cli == "" || os.Getenv("WAFL_TEST_TCP_PORT") == "" {
 			t.Skip("run scripts/test-kubernetes.sh with its published TCP port pool")
 		}

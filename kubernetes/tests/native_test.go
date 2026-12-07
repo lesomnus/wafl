@@ -260,6 +260,7 @@ func TestNativePlatform(t *testing.T) {
 	t.Run("readiness_rollout_and_service", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		a := s.add("web", map[string]any{"manifest": map[string]any{"bundle": socket, "env": map[string]any{"GREETING": "old"}}, "readiness": map[string]any{"http": "/ready"}})
 		old := s.ready(a)
 		s.response("web", "old:")
@@ -294,6 +295,7 @@ func TestNativePlatform(t *testing.T) {
 	t.Run("grpc_secret_rotation_drains_old_stream", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		source := &core.Secret{ObjectMeta: meta.ObjectMeta{Name: "greeting", Namespace: s.ns}, Data: map[string][]byte{"value": []byte("old-secret")}}
 		source, e = c.Kube.CoreV1().Secrets(s.ns).Create(ctx, source, meta.CreateOptions{})
 		if e != nil {
@@ -368,6 +370,7 @@ func TestNativePlatform(t *testing.T) {
 	t.Run("cold_start_load_scaling_and_runner_failure", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		a := s.add("cold", map[string]any{"manifest": map[string]any{"bundle": socket, "env": map[string]any{"GREETING": "cold"}}, "scaling": map[string]any{"min": int64(0), "max": int64(2), "target": int64(1), "upMs": int64(1000), "downMs": int64(1000), "idleMs": int64(4000), "waitMs": int64(60000)}})
 		eventually(t, "zero deployment exists", 30*time.Second, func() bool {
 			d, e := c.Kube.AppsV1().Deployments(s.ns).List(ctx, meta.ListOptions{LabelSelector: platform.AppUID + "=" + string(a.GetUID())})
@@ -427,6 +430,7 @@ func TestNativePlatform(t *testing.T) {
 	t.Run("provider_and_controller_restart", func(t *testing.T) {
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		a := s.add("recovery", map[string]any{"manifest": map[string]any{"bundle": socket, "env": map[string]any{"GREETING": "stable"}}})
 		old := s.ready(a)
 		s.response("recovery", "stable:")
@@ -496,6 +500,7 @@ func TestNativePlatform(t *testing.T) {
 		}
 		s := *s
 		s.t = t
+		s.diagnoseOnFailure()
 		s.control = os.Getenv("WAFL_TEST_CONTROL")
 		if s.control == "" {
 			s.control = s.forward("svc/wafl-controller", 8082)
