@@ -33,6 +33,7 @@ type suite struct {
 	ctx                                                    context.Context
 	ns, kubeconfig, gateway, control, cluster, assets, cli string
 	localBundles                                           map[string]string
+	teardown                                               *[]func() // runs after failure diagnostics; see later
 }
 
 func eventually(t *testing.T, label string, timeout time.Duration, f func() bool) {
@@ -316,8 +317,8 @@ func TestNativePlatform(t *testing.T) {
 			stream, writer, e = s.openStream("rpc")
 			return e == nil && stream.Header.Get("Echo-Version") == "old-secret"
 		})
-		defer stream.Body.Close()
-		defer writer.Close()
+		s.later(closer(stream.Body))
+		s.later(closer(writer))
 		old := s.ready(a)
 		frame := []byte{0, 0, 0, 0, 4, 'p', 'i', 'n', 'g'}
 		if _, e = writer.Write(frame); e != nil {
@@ -558,7 +559,7 @@ func TestNativePlatform(t *testing.T) {
 func (s *suite) openStream(name string) (*http.Response, *io.PipeWriter, error) {
 	r, w := io.Pipe()
 	ctx, cancel := context.WithTimeout(s.ctx, 120*time.Second)
-	s.t.Cleanup(cancel)
+	s.later(cancel)
 	req, e := http.NewRequestWithContext(ctx, "POST", s.gateway+"/echo.Echo/Stream", r)
 	if e != nil {
 		w.Close()

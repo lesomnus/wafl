@@ -110,7 +110,7 @@ func (s *suite) tcp(t *testing.T) {
 			old, err = tcpConnect(address(0), "old:8080\n")
 			return err == nil
 		})
-		defer old.Close()
+		s.later(closer(old))
 		oldPod := s.ready(a)
 		second, err := tcpConnect(address(1), "old:8081\n")
 		if err != nil {
@@ -181,7 +181,7 @@ func (s *suite) tcp(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer current.Close()
+		s.later(closer(current))
 		tcpFinish(t, old)
 		s.gone(oldPod)
 		// Existing Service and endpoint annotations publish both named ports.
@@ -196,7 +196,7 @@ func (s *suite) tcp(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			s.later(closer(conn))
 			connections = append(connections, conn)
 		}
 		s.executions(a, 2)

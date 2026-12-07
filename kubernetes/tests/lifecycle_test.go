@@ -91,7 +91,7 @@ func (s *suite) probe(name string, builds ...string) func() {
 			}
 		})
 	}
-	s.t.Cleanup(finish)
+	s.later(finish)
 	eventually(s.t, "traffic probe started", 10*time.Second, func() bool { return count.Load() >= 10 })
 	return finish
 }
@@ -132,7 +132,7 @@ func (s *suite) stream(name, build string) (*http.Response, *io.PipeWriter) {
 		response, writer, err = s.openStream(name)
 		return err == nil && response.StatusCode == 200 && response.Header.Get("Echo-Build") == build
 	})
-	s.t.Cleanup(func() { writer.Close(); response.Body.Close() })
+	s.later(closer(writer), closer(response.Body))
 	return response, writer
 }
 

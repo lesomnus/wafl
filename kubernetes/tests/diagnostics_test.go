@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"testing"
 	"time"
 
 	"connectrpc.com/connect"
@@ -20,7 +22,7 @@ import (
 )
 
 // Bounds keep one failure readable. Logs are the newest lines of each
-// container, cut at a byte limit.
+// container; older ones are dropped past a byte limit.
 const (
 	diagnosticsTimeout = 60 * time.Second
 	diagnosticLines    = 100
@@ -33,30 +35,65 @@ const (
 // before later subtests replace runner, controller or proxy Pods. A passing
 // subtest logs nothing. Collection is bounded and never fails the test.
 //
+// t.Cleanup and defer run after the failure, and would run before a cleanup
+// registered here at the start of the subtest. Teardown that changes what
+// the cluster is doing (open connections and streams, load, test Nodes) is
+// therefore registered with later and runs after the state is recorded.
+//
 // It never reads Secrets, Pod environment, manifest annotations, or guest
 // logs: App fixtures carry secret values there.
 func (s *suite) diagnoseOnFailure() {
 	t := s.t
+	teardown := []func(){}
+	s.teardown = &teardown
 	t.Cleanup(func() {
-		if !t.Failed() {
-			return
+		recorded := t.Failed()
+		if recorded {
+			s.diagnose(t)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), diagnosticsTimeout)
-		defer cancel()
-		var b strings.Builder
-		fmt.Fprintf(&b, "=== DIAGNOSTICS %s at %s\n", t.Name(), time.Now().UTC().Format(time.RFC3339Nano))
-		apps := s.diagnosePods(ctx, &b, s.ns)
-		s.diagnosePods(ctx, &b, "wafl-system")
-		s.diagnoseNodes(ctx, &b)
-		s.diagnoseEvents(ctx, &b, s.ns)
-		s.diagnoseEvents(ctx, &b, "wafl-system")
-		s.diagnoseInstances(ctx, &b, apps)
-		for _, component := range []string{"runner", "controller", "proxy"} {
-			s.diagnoseLogs(ctx, &b, component)
+		for i := len(teardown) - 1; i >= 0; i-- {
+			teardown[i]()
 		}
-		fmt.Fprintf(&b, "=== END DIAGNOSTICS %s", t.Name())
-		t.Log(b.String())
+		// Teardown may report a failure itself, e.g. the traffic probe.
+		if t.Failed() && !recorded {
+			s.diagnose(t)
+		}
 	})
+}
+
+// later runs fs in order when the subtest ends, after diagnostics. Calls run
+// in reverse registration order, like defer.
+func (s *suite) later(fs ...func()) {
+	run := func() {
+		for _, f := range fs {
+			f()
+		}
+	}
+	if s.teardown == nil {
+		s.t.Cleanup(run)
+		return
+	}
+	*s.teardown = append(*s.teardown, run)
+}
+
+func closer(c io.Closer) func() { return func() { _ = c.Close() } }
+
+func (s *suite) diagnose(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), diagnosticsTimeout)
+	defer cancel()
+	var b strings.Builder
+	fmt.Fprintf(&b, "=== DIAGNOSTICS %s at %s\n", t.Name(), time.Now().UTC().Format(time.RFC3339Nano))
+	apps := s.diagnosePods(ctx, &b, s.ns)
+	s.diagnosePods(ctx, &b, "wafl-system")
+	s.diagnoseNodes(ctx, &b)
+	s.diagnoseEvents(ctx, &b, s.ns)
+	s.diagnoseEvents(ctx, &b, "wafl-system")
+	s.diagnoseInstances(ctx, &b, apps)
+	for _, component := range []string{"runner", "controller", "proxy"} {
+		s.diagnoseLogs(ctx, &b, component)
+	}
+	fmt.Fprintf(&b, "=== END DIAGNOSTICS %s", t.Name())
+	t.Log(b.String())
 }
 
 // Pod identity, placement, lifecycle and the WAFL annotations that name the
@@ -221,16 +258,46 @@ func (s *suite) diagnoseLogs(ctx context.Context, b *strings.Builder, component 
 				if before {
 					label += " (previous)"
 				}
-				data, e := s.c.Kube.CoreV1().Pods(p.Namespace).GetLogs(p.Name, &core.PodLogOptions{Container: c.Name, Previous: before, Timestamps: true, TailLines: platform.Ptr(int64(diagnosticLines)), LimitBytes: platform.Ptr(int64(diagnosticBytes))}).DoRaw(ctx)
+				// LimitBytes would keep the start of the tail and drop the
+				// newest lines, so the tail is trimmed here instead.
+				data, e := s.c.Kube.CoreV1().Pods(p.Namespace).GetLogs(p.Name, &core.PodLogOptions{Container: c.Name, Previous: before, Timestamps: true, TailLines: platform.Ptr(int64(diagnosticLines))}).DoRaw(ctx)
 				if e != nil {
 					fmt.Fprintf(b, "--- logs %s: %v\n", label, e)
 					continue
 				}
-				fmt.Fprintf(b, "--- logs %s (last %d lines, at most %d bytes)\n%s", label, diagnosticLines, diagnosticBytes, data)
+				data, trimmed := newest(data, diagnosticBytes)
+				note := ""
+				if trimmed {
+					note = fmt.Sprintf(", older lines dropped to fit %d bytes", diagnosticBytes)
+				}
+				fmt.Fprintf(b, "--- logs %s (newest %d lines%s)\n%s", label, diagnosticLines, note, data)
 				if len(data) > 0 && data[len(data)-1] != '\n' {
 					b.WriteByte('\n')
 				}
 			}
 		}
+	}
+}
+
+// newest returns the end of data within limit bytes, starting at a line.
+func newest(data []byte, limit int) ([]byte, bool) {
+	if len(data) <= limit {
+		return data, false
+	}
+	data = data[len(data)-limit:]
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		data = data[i+1:]
+	}
+	return data, true
+}
+
+func TestNewestLogLines(t *testing.T) {
+	data := []byte("first line\nsecond line\nthird\n")
+	if got, trimmed := newest(data, len(data)); string(got) != string(data) || trimmed {
+		t.Fatalf("untrimmed: %q %v", got, trimmed)
+	}
+	// The cut falls inside "second line"; that partial line is dropped too.
+	if got, trimmed := newest(data, 12); string(got) != "third\n" || !trimmed {
+		t.Fatalf("trimmed: %q %v", got, trimmed)
 	}
 }
