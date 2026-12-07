@@ -57,7 +57,12 @@ pub(super) struct Gate {
     changed: Notify,
 }
 impl Gate {
-    pub fn new(tenant: &str, placement: Option<Vec<u8>>, app: &[u8]) -> Arc<Self> {
+    pub fn new(
+        tenant: &str,
+        placement: Option<Vec<u8>>,
+        app: &[u8],
+        pod: Option<&(String, String)>,
+    ) -> Arc<Self> {
         let mut id = *uuid::Uuid::new_v4().as_bytes();
         id[6] = (id[6] & 15) | 0x80;
         id[8] = 0x80;
@@ -68,6 +73,12 @@ impl Gate {
             request["placement"] = json!({"id":STANDARD.encode(p)});
         } else {
             request["app"] = json!({"id":STANDARD.encode(app)});
+        }
+        // The controller makes this Pod own the observer; Kubernetes collects
+        // it once the Pod object is deleted.
+        if let Some((name, uid)) = pod {
+            request["proxyPod"] = json!(name);
+            request["proxyPodUid"] = json!(uid);
         }
         Arc::new(Self {
             failure: AtomicU16::new(503),
@@ -252,7 +263,7 @@ impl Drop for Waiting {
 mod tests {
     use super::*;
     fn registered() -> Arc<Gate> {
-        let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16]);
+        let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16], None);
         gate.counts.lock().unwrap().registered = true;
         gate
     }
@@ -287,6 +298,15 @@ mod tests {
         let m = gate.measure();
         assert_eq!((m.active, m.started, m.closed), (1, 2, true));
         assert!(gate.enter().is_none(), "a closed gate admitted a request");
+    }
+    #[test]
+    fn registration_names_the_proxy_pod() {
+        let pod = ("wafl-proxy-0".to_string(), "uid".to_string());
+        let gate = Gate::new("default", None, &[10; 16], Some(&pod));
+        assert_eq!(gate.request["proxyPod"], "wafl-proxy-0");
+        assert_eq!(gate.request["proxyPodUid"], "uid");
+        let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16], None);
+        assert!(gate.request.get("proxyPod").is_none());
     }
     #[test]
     fn measure_does_not_double_count_busy_time() {

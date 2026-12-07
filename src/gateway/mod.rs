@@ -59,6 +59,14 @@ pub struct Options {
     /// Stop accepting new work, then allow existing streams to finish.
     #[arg(long, default_value_t = 30)]
     pub drain_seconds: u64,
+    /// This proxy's Pod name, from the Kubernetes downward API. The controller
+    /// makes the Pod own this proxy's observers, so deleting the Pod object
+    /// releases the executions they hold.
+    #[arg(long, env = "WAFL_POD_NAME", requires = "pod_uid")]
+    pub pod_name: Option<String>,
+    /// This proxy's Pod UID, from the Kubernetes downward API.
+    #[arg(long, env = "WAFL_POD_UID", requires = "pod_name")]
+    pub pod_uid: Option<String>,
 }
 struct Updates {
     state: Arc<state::State>,
@@ -130,6 +138,7 @@ pub fn serve(options: Options) -> Result<()> {
     let state = state::State::new(
         control::Control::new(&options.controller)?,
         options.capacity,
+        options.pod_name.clone().zip(options.pod_uid.clone()),
     );
     let conf = ServerConf {
         threads: options.threads,

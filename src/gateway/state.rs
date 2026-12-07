@@ -41,6 +41,8 @@ pub(super) struct State {
     pub stopping: AtomicBool,
     pub budget: Arc<Semaphore>,
     sequence: AtomicUsize,
+    /// This proxy's Pod name and UID, sent with every registration.
+    pod: Option<(String, String)>,
 }
 pub(super) struct Target {
     pub group_key: u64,
@@ -50,7 +52,7 @@ pub(super) struct Target {
     pub _permit: OwnedSemaphorePermit,
 }
 impl State {
-    pub fn new(control: Control, limit: usize) -> Arc<Self> {
+    pub fn new(control: Control, limit: usize, pod: Option<(String, String)>) -> Arc<Self> {
         Arc::new(Self {
             control,
             session: uuid::Uuid::new_v4().to_string(),
@@ -59,6 +61,7 @@ impl State {
             stopping: AtomicBool::new(false),
             budget: Arc::new(Semaphore::new(limit)),
             sequence: AtomicUsize::new(0),
+            pod,
         })
     }
     pub fn healthy(&self) -> bool {
@@ -132,7 +135,12 @@ impl State {
         if gates.all.len() >= 4096 {
             return Err(Failure(503, "observer capacity exhausted"));
         }
-        let gate = Gate::new(&route.tenant, placement.clone(), &route.app);
+        let gate = Gate::new(
+            &route.tenant,
+            placement.clone(),
+            &route.app,
+            self.pod.as_ref(),
+        );
         gates.all.insert(gate.id.clone(), gate.clone());
         if let Some(p) = placement {
             gates.placements.insert(p, gate.clone());
