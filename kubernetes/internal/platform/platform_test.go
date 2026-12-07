@@ -163,7 +163,7 @@ func TestObserverRegistrationFencesConcurrentDeletion(t *testing.T) {
 	if e != nil || done {
 		t.Fatal("unacknowledged gate allowed reuse")
 	}
-	_, e = service.Report(context.Background(), report(id, 1, 0, 0, 0, true))
+	_, e = service.update(context.Background(), id, nil, closeRecord)
 	if e != nil {
 		t.Fatal(e)
 	}

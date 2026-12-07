@@ -31,7 +31,6 @@ type fakeProxy struct {
 	session   string
 	observers []gateSample
 	waiting   map[string]uint32
-	version   int
 	fail      bool
 	hits      int
 	server    *httptest.Server
@@ -60,11 +59,7 @@ func newFakeProxy(t *testing.T, name string, uid types.UID, ready bool) *fakePro
 			}
 			observers = append(observers, o)
 		}
-		answer := map[string]any{"session": f.session, "observers": observers, "apps": apps}
-		if f.version > 0 {
-			answer["version"] = f.version
-		}
-		_ = json.NewEncoder(w).Encode(answer)
+		_ = json.NewEncoder(w).Encode(map[string]any{"session": f.session, "observers": observers, "apps": apps})
 	}))
 	t.Cleanup(f.server.Close)
 	host, port, _ := net.SplitHostPort(f.server.Listener.Addr().String())
@@ -80,11 +75,6 @@ func (f *fakeProxy) set(session string, observers ...gateSample) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.session, f.observers = session, observers
-}
-func (f *fakeProxy) listsAll() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.version = statsListsAll
 }
 func (f *fakeProxy) failing(fail bool) {
 	f.mu.Lock()
@@ -128,9 +118,7 @@ func pullFixture(t *testing.T, replicas int32, scaling map[string]any, proxies .
 	return &pullHarness{c: c, kube: kube, dynamic: dynamic, app: a}
 }
 
-// observe registers an observer of the App as Add stores it. A nil proxy
-// stores it without an owner, as a controller released before owners were
-// required did.
+// observe registers an observer of the App as Add stores it, owned by proxy.
 func (h *pullHarness) observe(t *testing.T, name string, proxy *fakeProxy, created time.Time, activation bool) []byte {
 	t.Helper()
 	uid := string(h.app.GetUID())
@@ -196,8 +184,8 @@ func writes(fakes ...*ktesting.Fake) []ktesting.Action {
 
 var proxyUID = types.UID("33333333-3333-4333-8333-333333333333")
 
-// With an owned open observer, scraping, scaling and an older proxy's Report
-// make no API write while nothing changes.
+// With an open observer, scraping and scaling make no API write while nothing
+// changes.
 func TestPulledCountersSteadyStateMakesNoWrites(t *testing.T) {
 	ctx := context.Background()
 	proxy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
@@ -208,35 +196,12 @@ func TestPulledCountersSteadyStateMakesNoWrites(t *testing.T) {
 	for n := uint64(1); n <= 4; n++ {
 		proxy.set("first", gateSample{ID: B64(id), Active: 1, Started: 1, BusyMs: 1000 * n})
 		h.c.scrape(ctx)
-		requests := len(h.kube.Actions()) + len(h.dynamic.Actions())
-		if _, e := h.c.Traffic.Report(ctx, report(id, n, 1, 1, 1000*n, false)); e != nil {
-			t.Fatal(e)
-		}
-		if len(h.kube.Actions())+len(h.dynamic.Actions()) != requests {
-			t.Fatal("Report of an open gate made API requests")
-		}
 		if r := h.evaluate(t); r != 1 {
 			t.Fatalf("one active stream at target 1 scaled to %d", r)
 		}
 	}
 	if w := writes(&h.kube.Fake, &h.dynamic.Fake); len(w) != 0 {
 		t.Fatalf("steady owned observer made API writes: %v", w)
-	}
-}
-
-// Nothing reports an open observer without an owner, which a controller
-// released before owners were required may have stored: it holds scale-down
-// of its App until it is closed, and an activation one counts one request.
-func TestUnownedObserverHoldsScaleDown(t *testing.T) {
-	h := pullFixture(t, 2, map[string]any{"min": int64(1), "max": int64(3), "target": int64(1), "downMs": int64(1)})
-	h.observe(t, "unowned", nil, time.Now().Add(-time.Hour), false)
-	if r := h.evaluate(t); r != 2 {
-		t.Fatalf("an unowned open observer did not hold scale-down: %d", r)
-	}
-	items, _ := h.c.cache.traffic(labels.Set{Kind: "traffic"})
-	waiting := &trafficRecord{value: &wf.Traffic{Id: ID(13, "waiting"), Activation: true}}
-	if o := h.c.stats.observations(append(items, waiting), time.Now().UnixMilli()); o[0].active != 0 || o[1].active != 1 || o[0].closed || o[1].seen != 0 {
-		t.Fatalf("unowned observations: %+v", o)
 	}
 }
 
@@ -357,9 +322,8 @@ func owned(name string, owner types.UID) *trafficRecord {
 	return &trafficRecord{value: &wf.Traffic{Id: ID(13, name), ProxyPodUid: string(owner)}}
 }
 
-// Counters pulled from the owner produce the decisions the same counters
-// produced when Report stored them: target, upMs, downMs and idleMs keep
-// their meaning.
+// Counters pulled from the owner drive the decisions: target, upMs, downMs and
+// idleMs keep their meaning.
 func TestPulledAndStoredCountersScaleAlike(t *testing.T) {
 	spec := &wf.Scaling{Min: 0, Max: 4, Target: 2, UpMs: 2000, DownMs: 3000, IdleMs: 4000}
 	s := &scraper{targets: map[types.UID]*proxyTarget{proxyUID: {}}, totals: map[string]*gateTotal{}}
@@ -411,8 +375,7 @@ func TestForgottenObserverIsClosed(t *testing.T) {
 	forgottenID := h.observe(t, "forgotten", proxy, old, false)
 	listed := h.observe(t, "listed", proxy, old, false)
 	young := h.observe(t, "young", proxy, time.Now(), false)
-	waiting := h.observe(t, "waiting", proxy, old, true)
-	unowned := h.observe(t, "unowned", nil, old, false)
+	activation := h.observe(t, "activation", proxy, old, true)
 	proxy.set("first", gateSample{ID: B64(listed), Active: 1, Started: 1})
 	closed := func(id []byte) bool {
 		r, e := h.c.Traffic.get(ctx, id)
@@ -435,10 +398,10 @@ func TestForgottenObserverIsClosed(t *testing.T) {
 	proxy.failing(false)
 	proxy.set("second", gateSample{ID: B64(listed), Active: 1, Started: 1})
 	h.c.scrape(ctx)
-	if !closed(forgottenID) {
+	if !closed(forgottenID) || !closed(activation) {
 		t.Fatal("forgotten observer was not closed")
 	}
-	for name, id := range map[string][]byte{"listed": listed, "young": young, "waiting": waiting, "unowned": unowned} {
+	for name, id := range map[string][]byte{"listed": listed, "young": young} {
 		if closed(id) {
 			t.Fatalf("%s observer was closed", name)
 		}
@@ -576,7 +539,6 @@ func TestWaitingObserverClosureIsNotLoad(t *testing.T) {
 	}
 	// The proxy lists the waiting gate closed, with the whole wait as its
 	// busy time.
-	proxy.listsAll()
 	proxy.set("first", gateSample{ID: B64(gate), Active: 1, Started: 1, BusyMs: 1000}, gateSample{ID: B64(waiting), Started: 1, BusyMs: 5000, Closed: true})
 	h.c.scrape(ctx)
 	eventually(t, "closure not cached", func() bool {
@@ -649,25 +611,21 @@ func TestProxyListingClosesObserver(t *testing.T) {
 
 // A proxy that lists every gate it registered also lists activation gates, so
 // those close like placement gates: from the listing, or once missing from
-// three answers in a row, as after a restart. An older proxy never lists them,
-// and its activation observers are left to its Report.
+// three answers in a row, as after a restart.
 func TestActivationObserverClosesFromListing(t *testing.T) {
 	ctx := context.Background()
 	current := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
-	older := newFakeProxy(t, "wafl-proxy-1", "44444444-4444-4444-8444-444444444444", true)
-	h := pullFixture(t, 1, map[string]any{"min": int64(1), "max": int64(2), "target": int64(1)}, current, older)
+	h := pullFixture(t, 1, map[string]any{"min": int64(1), "max": int64(2), "target": int64(1)}, current)
 	old := time.Now().Add(-time.Minute)
 	listed := h.observe(t, "listed", current, old, true)
 	restarted := h.observe(t, "restarted", current, old, true)
 	young := h.observe(t, "young", current, time.Now(), true)
-	unlisted := h.observe(t, "unlisted", older, old, true)
-	current.listsAll()
 	open := gateSample{ID: B64(listed), Active: 1, Started: 1}
 	current.set("first", open, gateSample{ID: B64(restarted), Active: 1, Started: 1})
 	for range 3 {
 		h.c.scrape(ctx)
 	}
-	for _, id := range [][]byte{listed, restarted, young, unlisted} {
+	for _, id := range [][]byte{listed, restarted, young} {
 		if h.final(t, id) {
 			t.Fatal("an open activation observer was closed")
 		}
@@ -677,7 +635,7 @@ func TestActivationObserverClosesFromListing(t *testing.T) {
 	for range 3 {
 		h.c.scrape(ctx)
 	}
-	if !h.final(t, restarted) || h.final(t, young) || h.final(t, unlisted) || h.final(t, listed) {
+	if !h.final(t, restarted) || h.final(t, young) || h.final(t, listed) {
 		t.Fatal("restart: only the old activation gate closes")
 	}
 	open.Active, open.Closed = 0, true
@@ -685,12 +643,6 @@ func TestActivationObserverClosesFromListing(t *testing.T) {
 	h.c.scrape(ctx)
 	if !h.final(t, listed) {
 		t.Fatal("an activation gate listed closed stayed open")
-	}
-	for range 3 {
-		h.c.scrape(ctx)
-	}
-	if h.final(t, unlisted) {
-		t.Fatal("an activation observer of an older proxy was closed")
 	}
 }
 

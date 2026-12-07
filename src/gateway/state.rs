@@ -296,9 +296,6 @@ impl State {
             }
         }
         json!({
-            // 2: activation gates are listed, and a gate stays listed after it
-            // ends instead of until a Report is acknowledged.
-            "version": 2,
             "session": self.session,
             "observers": observers.into_values().collect::<Vec<_>>(),
             "apps": waiting

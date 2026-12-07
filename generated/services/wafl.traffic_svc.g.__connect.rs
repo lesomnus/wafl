@@ -18,10 +18,6 @@ pub type OwnedTrafficListRequestView = ::buffa::view::OwnedView<
 pub type OwnedTrafficListResponseView = ::buffa::view::OwnedView<
     crate::proto::wafl::__buffa::view::TrafficListResponseView<'static>,
 >;
-///Shorthand for `OwnedView<TrafficReportRequestView<'static>>`.
-pub type OwnedTrafficReportRequestView = ::buffa::view::OwnedView<
-    crate::proto::wafl::__buffa::view::TrafficReportRequestView<'static>,
->;
 ///Shorthand for `OwnedView<TrafficCloseRequestView<'static>>`.
 pub type OwnedTrafficCloseRequestView = ::buffa::view::OwnedView<
     crate::proto::wafl::__buffa::view::TrafficCloseRequestView<'static>,
@@ -90,15 +86,6 @@ pub const TRAFFIC_SERVICE_GET_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::ser
 /// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
 pub const TRAFFIC_SERVICE_LIST_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/wafl.TrafficService/List",
-        ::connectrpc::StreamType::Unary,
-    )
-    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
-/// Static [`Spec`](::connectrpc::Spec) for the server-side `Report` RPC.
-///
-/// The dispatcher surfaces this on
-/// [`RequestContext::spec`](::connectrpc::RequestContext::spec).
-pub const TRAFFIC_SERVICE_REPORT_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
-        "/wafl.TrafficService/Report",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -222,33 +209,9 @@ pub trait TrafficService: Send + Sync + 'static {
             > + Send + use<'a, Self>,
         >,
     > + Send;
-    /// Deprecated: kept for one release so that proxies released before the
-    /// leader read their statistics can finish their gates. Only a report of a
-    /// closed gate without active streams is stored, as its closure.
-    ///
-    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
-    ///
-    /// `request` is borrowed from the request body and is valid for the
-    /// duration of the call; message fields are read directly on it
-    /// (zero-copy). The response cannot borrow from `request` — use
-    /// `.to_owned_message()` (or copy the specific fields) for anything
-    /// returned, stored, or moved into `tokio::spawn`.
-    fn report<'a>(
-        &'a self,
-        ctx: ::connectrpc::RequestContext,
-        request: ::connectrpc::ServiceRequest<
-            '_,
-            crate::proto::wafl::TrafficReportRequest,
-        >,
-    ) -> impl ::std::future::Future<
-        Output = ::connectrpc::ServiceResult<
-            impl ::connectrpc::Encodable<
-                crate::proto::wafl::Traffic,
-            > + Send + use<'a, Self>,
-        >,
-    > + Send;
     /// Operator recovery only, after this observer and every connection it owned
     /// have stopped. A heartbeat timeout alone is never sufficient evidence.
+    /// Refused while the proxy Pod that owns the observer exists.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
     ///
@@ -386,33 +349,6 @@ impl<S: TrafficService> TrafficServiceExt for S {
             .with_spec(TRAFFIC_SERVICE_LIST_SPEC)
             .route_view(
                 TRAFFIC_SERVICE_SERVICE_NAME,
-                "Report",
-                {
-                    let svc = ::std::sync::Arc::clone(&self);
-                    ::connectrpc::view_handler_fn(move |
-                        ctx,
-                        req: ::buffa::view::OwnedView<
-                            crate::proto::wafl::__buffa::view::TrafficReportRequestView<
-                                'static,
-                            >,
-                        >,
-                        format|
-                    {
-                        let svc = ::std::sync::Arc::clone(&svc);
-                        async move {
-                            let sreq = ::connectrpc::ServiceRequest::<
-                                crate::proto::wafl::TrafficReportRequest,
-                            >::from_parts(req.reborrow(), req.bytes());
-                            svc.report(ctx, sreq)
-                                .await?
-                                .encode::<crate::proto::wafl::Traffic>(format)
-                        }
-                    })
-                },
-            )
-            .with_spec(TRAFFIC_SERVICE_REPORT_SPEC)
-            .route_view(
-                TRAFFIC_SERVICE_SERVICE_NAME,
                 "Close",
                 {
                     let svc = ::std::sync::Arc::clone(&self);
@@ -510,12 +446,6 @@ impl<T: TrafficService> ::connectrpc::Dispatcher for TrafficServiceServer<T> {
                         .with_spec(TRAFFIC_SERVICE_LIST_SPEC),
                 )
             }
-            "Report" => {
-                Some(
-                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
-                        .with_spec(TRAFFIC_SERVICE_REPORT_SPEC),
-                )
-            }
             "Close" => {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
@@ -592,25 +522,6 @@ impl<T: TrafficService> ::connectrpc::Dispatcher for TrafficServiceServer<T> {
                     svc.list(ctx, req)
                         .await?
                         .encode::<crate::proto::wafl::TrafficListResponse>(format)
-                })
-            }
-            "Report" => {
-                let svc = ::std::sync::Arc::clone(&self.inner);
-                Box::pin(async move {
-                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
-                        crate::proto::wafl::TrafficReportRequest,
-                    >(request.encoded()?, format)?;
-                    let req: crate::proto::wafl::__buffa::view::TrafficReportRequestView<
-                        '_,
-                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
-                        &body,
-                    )?;
-                    let req = ::connectrpc::ServiceRequest::<
-                        crate::proto::wafl::TrafficReportRequest,
-                    >::from_parts(&req, &body);
-                    svc.report(ctx, req)
-                        .await?
-                        .encode::<crate::proto::wafl::Traffic>(format)
                 })
             }
             "Close" => {
@@ -871,44 +782,6 @@ where
                 &self.config,
                 TRAFFIC_SERVICE_SERVICE_NAME,
                 "List",
-                request,
-                options,
-            )
-            .await
-    }
-    /// Call the Report RPC. Sends a request to /wafl.TrafficService/Report.
-    pub async fn report(
-        &self,
-        request: crate::proto::wafl::TrafficReportRequest,
-    ) -> Result<
-        ::connectrpc::client::UnaryResponse<
-            ::buffa::view::OwnedView<
-                crate::proto::wafl::__buffa::view::TrafficView<'static>,
-            >,
-        >,
-        ::connectrpc::ConnectError,
-    > {
-        self.report_with_options(request, ::connectrpc::client::CallOptions::default())
-            .await
-    }
-    /// Call the Report RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
-    pub async fn report_with_options(
-        &self,
-        request: crate::proto::wafl::TrafficReportRequest,
-        options: ::connectrpc::client::CallOptions,
-    ) -> Result<
-        ::connectrpc::client::UnaryResponse<
-            ::buffa::view::OwnedView<
-                crate::proto::wafl::__buffa::view::TrafficView<'static>,
-            >,
-        >,
-        ::connectrpc::ConnectError,
-    > {
-        ::connectrpc::client::call_unary(
-                &self.transport,
-                &self.config,
-                TRAFFIC_SERVICE_SERVICE_NAME,
-                "Report",
                 request,
                 options,
             )

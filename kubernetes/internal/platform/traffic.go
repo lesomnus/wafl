@@ -42,9 +42,6 @@ type Traffic struct {
 type trafficRecord struct {
 	observer *unstructured.Unstructured
 	value    *wf.Traffic
-	// Open streams a controller released before this one stored along with a
-	// closure. Such a closure is not final until a later write clears them.
-	active uint32
 	// When closure was recorded, in Unix ms; zero while open.
 	closedAt int64
 	// The execution Pod a placement observer gates.
@@ -55,7 +52,7 @@ func trafficName(id []byte) string { return "wafl-traffic-" + UUID(id) }
 
 // final is whether every stream the gate admitted has ended. Only then may the
 // execution it gates be released.
-func (r *trafficRecord) final() bool { return r.value.Closed && r.active == 0 }
+func (r *trafficRecord) final() bool { return r.value.Closed }
 
 func parseID(s string, domain byte) []byte {
 	id, e := hex.DecodeString(strings.ReplaceAll(s, "-", ""))
@@ -121,13 +118,8 @@ func observerRecord(o *unstructured.Unstructured) (*trafficRecord, error) {
 	count := func(key string) int64 { n, _, _ := unstructured.NestedInt64(status, key); return max(0, n) }
 	v.Draining, _ = status["draining"].(bool)
 	v.Closed, _ = status["closed"].(bool)
-	r.active = uint32(count("active"))
 	if v.Closed {
-		// A controller released before this one recorded the time of closure
-		// as dateSeen.
-		if r.closedAt = max(count("closedAt"), count("dateSeen")); r.closedAt == 0 {
-			r.closedAt = o.GetCreationTimestamp().UnixMilli()
-		}
+		r.closedAt = count("closedAt")
 	}
 	return r, nil
 }
@@ -180,10 +172,10 @@ func (t *Traffic) update(ctx context.Context, id []byte, cached *unstructured.Un
 		if e != nil {
 			return e
 		}
-		before, active, closedAt := clone(r.value), r.active, r.closedAt
+		before, closedAt := clone(r.value), r.closedAt
 		fn(r)
 		result = r
-		if proto.Equal(before, r.value) && active == r.active && closedAt == r.closedAt {
+		if proto.Equal(before, r.value) && closedAt == r.closedAt {
 			return nil
 		}
 		if e = unstructured.SetNestedField(o.Object, observerStatus(r), "status"); e != nil {
@@ -204,7 +196,7 @@ func closeRecord(r *trafficRecord) {
 	if r.final() {
 		return
 	}
-	r.value.Closed, r.active, r.closedAt = true, 0, time.Now().UnixMilli()
+	r.value.Closed, r.closedAt = true, time.Now().UnixMilli()
 }
 
 // create persists a registration. A retried Add finds the stored record and
@@ -367,27 +359,6 @@ func (t *Traffic) List(ctx context.Context, r *connect.Request[wf.TrafficListReq
 		return nil, rpcError(e)
 	}
 	return trafficPage(r.Msg, trafficValues(items))
-}
-
-// Report is kept for one release, for proxies released before the leader read
-// their statistics: such a proxy keeps a gate, and reports it every 500ms,
-// until a response says it is closed. Only a report of a closed gate without
-// active streams is stored, as its closure; any other report is answered
-// without reading or writing the API.
-func (t *Traffic) Report(ctx context.Context, r *connect.Request[wf.TrafficReportRequest]) (*connect.Response[wf.Traffic], error) {
-	m := r.Msg
-	id := m.GetRef().GetId()
-	if !validID(id, 13) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid observer ID"))
-	}
-	if !m.Closed || m.Active != 0 {
-		return connect.NewResponse(&wf.Traffic{Id: id}), nil
-	}
-	record, e := t.update(ctx, id, nil, closeRecord)
-	if e != nil {
-		return nil, recordError(e)
-	}
-	return connect.NewResponse(record.value), nil
 }
 
 // errLiveOwner refuses an administrative close of an observer whose proxy

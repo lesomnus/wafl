@@ -45,13 +45,7 @@ type gateSample struct {
 	Closed  bool   `json:"closed"`
 }
 
-// statsListsAll is the /stats version from which a proxy lists every gate it
-// has registered, activation gates included, until a while after its last
-// stream ended. An older proxy lists placement gates only.
-const statsListsAll = 2
-
 type proxyStats struct {
-	Version   int          `json:"version"`
 	Session   string       `json:"session"`
 	Observers []gateSample `json:"observers"`
 	Apps      []struct {
@@ -69,7 +63,6 @@ type proxyTarget struct {
 	success, failed int64 // last successful scrape; first failure since then
 	streak          int   // successful scrapes in a row
 	session         string
-	version         int
 	series          map[string]gateSample // by observer ID
 	waiting         map[string]uint32     // cold-start requests by base64 App ID
 	missing         map[string]int        // successful scrapes in a row without an open observer
@@ -236,8 +229,7 @@ func (c *Controller) scrape(ctx context.Context) {
 				}
 				continue
 			}
-			// An older proxy never lists activation gates.
-			if v.Activation && r.stats.Version < statsListsAll || r.at-record.observer.GetCreationTimestamp().UnixMilli() <= statsFresh {
+			if r.at-record.observer.GetCreationTimestamp().UnixMilli() <= statsFresh {
 				continue
 			}
 			if missing[id] = t.missing[id] + 1; missing[id] >= forgotten {
@@ -293,8 +285,7 @@ func (c *Controller) scrape(ctx context.Context) {
 		slog.Warn("proxy statistics unavailable from ready proxies without open observers", "targets", idle)
 	}
 	// A proxy keeps every gate it registered until a while after its last
-	// stream ended, and lists each in /stats; an older proxy lists placement
-	// gates until it has seen their closure acknowledged. An answer listing a
+	// stream ended, and lists each in /stats. An answer listing a
 	// gate closed with no active stream is the proxy's own account that the
 	// gate admits nothing and serves nothing: closure is irreversible there.
 	// An open observer missing from several successful answers of its owner
@@ -397,7 +388,7 @@ func (s *scraper) apply(t *proxyTarget, stats *proxyStats, at int64) map[string]
 			}
 		}
 	}
-	t.series, t.session, t.version, t.success, t.failed, t.err = next, stats.Session, stats.Version, at, 0, ""
+	t.series, t.session, t.success, t.failed, t.err = next, stats.Session, at, 0, ""
 	t.streak++
 	t.waiting = map[string]uint32{}
 	for _, a := range stats.Apps {
@@ -420,10 +411,7 @@ type gateLoad struct {
 // owner's last successful scrape, so an unreachable owner holds scale-down
 // through the freshness rule. Busy time is carried forward from the scrape at
 // the current concurrency, as the proxy integrates it, so the one-second
-// scaling and scraping periods do not beat against each other. An open
-// observer without an owner was registered by a controller released before
-// owners were required: nothing reports it, so it is never fresh and holds
-// scale-down until it is closed. An activation observer counts the cold-start
+// scaling and scraping periods do not beat against each other. An activation observer counts the cold-start
 // requests its owner reports for its App, at least one, and no busy time.
 func (s *scraper) observations(items []*trafficRecord, now int64) []gateLoad {
 	s.mu.Lock()
@@ -442,14 +430,14 @@ func (s *scraper) observations(items []*trafficRecord, now int64) []gateLoad {
 		return ok && g.Closed && g.Active == 0
 	}
 	// A proxy registers one activation observer per App and reports the
-	// requests queued behind it; an older one registered one per request and
-	// reports how many it has open. Each open activation observer counts one,
-	// and the first of an owner's for an App takes whatever the owner reports
-	// beyond them, so one observer counts every queued request while one per
-	// request is never multiplied. Without a scrape each counts one.
+	// requests queued behind it. A replaced one may still be open until its
+	// closure is recorded: each open activation observer counts one, and the
+	// first of an owner's for an App takes whatever the owner reports beyond
+	// them, so queued requests are never counted twice. Without a scrape each
+	// counts one.
 	queued := map[string]uint32{}
 	for _, r := range items {
-		if v := r.value; v.Activation && v.ProxyPodUid != "" && !closed(r) {
+		if v := r.value; v.Activation && !closed(r) {
 			queued[v.ProxyPodUid+"/"+B64(v.App.GetId())]++
 		}
 	}
@@ -457,12 +445,6 @@ func (s *scraper) observations(items []*trafficRecord, now int64) []gateLoad {
 	for i, r := range items {
 		v, o := r.value, &out[i]
 		o.closed = closed(r)
-		if v.ProxyPodUid == "" {
-			if v.Activation && !o.closed {
-				o.active = 1
-			}
-			continue
-		}
 		t := s.targets[types.UID(v.ProxyPodUid)]
 		if t != nil {
 			o.seen = max(0, t.success)

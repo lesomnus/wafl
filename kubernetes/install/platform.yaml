@@ -36,7 +36,7 @@ rules:
     resources: [pods/status]
     verbs: [update]
   - apiGroups: [""]
-    resources: [secrets, configmaps, services]
+    resources: [secrets, services]
     verbs: [get, list, watch, create, update, patch, delete]
   - apiGroups: [discovery.k8s.io]
     resources: [endpointslices]
@@ -51,7 +51,7 @@ metadata:
   name: wafl-node
 rules:
   - apiGroups: [""]
-    resources: [pods, pods/status, pods/finalizers, nodes, nodes/status, configmaps, events]
+    resources: [pods, pods/status, pods/finalizers, nodes, nodes/status, events]
     verbs: [get, list, watch, create, update, patch, delete]
   - apiGroups: [""]
     resources: [secrets]
@@ -87,6 +87,56 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
+  name: wafl-node
+---
+# Execution receipts are ConfigMaps in the system namespace only: the node
+# writes them and the controller lists them to recover removed runners.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wafl-controller
+  namespace: wafl-system
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wafl-node
+  namespace: wafl-system
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wafl-controller
+  namespace: wafl-system
+subjects:
+  - kind: ServiceAccount
+    name: wafl-controller
+    namespace: wafl-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: wafl-controller
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wafl-node
+  namespace: wafl-system
+subjects:
+  - kind: ServiceAccount
+    name: wafl-node
+    namespace: wafl-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
   name: wafl-node
 ---
 apiVersion: v1

@@ -935,13 +935,6 @@
         "output": ".wafl.TrafficListResponse",
         "policy": null,
         "server_stream": false
-      },
-      "Report": {
-        "client_stream": false,
-        "input": ".wafl.TrafficReportRequest",
-        "output": ".wafl.Traffic",
-        "policy": null,
-        "server_stream": false
       }
     }
   }

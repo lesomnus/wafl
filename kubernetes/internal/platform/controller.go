@@ -56,9 +56,6 @@ func (c *Controller) run(ctx context.Context) {
 	}
 	c.watch()
 	c.leading = time.Now().UnixMilli()
-	if e := c.collectLegacyTraffic(ctx); e != nil {
-		slog.Error("delete legacy traffic records", "error", e)
-	}
 	go c.pull(ctx)
 	c.queue.Add(sweep)
 	go func() { <-ctx.Done(); c.queue.ShutDown() }()
