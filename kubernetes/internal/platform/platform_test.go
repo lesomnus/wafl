@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"connectrpc.com/connect"
 	wf "github.com/lesomnus/wafl/kubernetes/gen/wafl"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -135,11 +134,12 @@ func TestObserverRegistrationFencesConcurrentDeletion(t *testing.T) {
 	p := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "app", Namespace: "demo", UID: "22222222-2222-4222-8222-222222222222", Labels: template.Labels, Annotations: template.Annotations}, Spec: template.Spec, Status: core.PodStatus{Phase: core.PodRunning, Conditions: []core.PodCondition{{Type: core.PodReady, Status: core.ConditionTrue}}}}
 	p.Annotations[Endpoint] = "127.0.0.1:20000"
 	p.Labels[Placement] = UUID(placementID(p))
-	k := fake.NewClientset(p)
+	proxy := proxyPod("33333333-3333-4333-8333-333333333333")
+	k := fake.NewClientset(p, proxy)
 	d := fakeDynamic()
 	service := &Traffic{Clients: &Clients{Kube: k, Dynamic: d}, Namespace: "wafl-system"}
 	// Delete after listing the candidate but before the post-registration GET.
-	// The Observer is the last of the registration writes.
+	// The Observer is the registration write.
 	d.PrependReactor("create", "observers", func(action ktesting.Action) (bool, runtime.Object, error) {
 		copy := p.DeepCopy()
 		copy.DeletionTimestamp = Ptr(meta.Now())
@@ -149,7 +149,7 @@ func TestObserverRegistrationFencesConcurrentDeletion(t *testing.T) {
 		return false, nil, nil
 	})
 	id := ID(13, "gate")
-	result, e := service.Add(context.Background(), connect.NewRequest(&wf.TrafficAddRequest{Id: id, Placement: &wf.PlacementRef{Key: &wf.PlacementRef_Id{Id: placementID(p)}}, Session: "gateway"}))
+	result, e := service.Add(context.Background(), addRequest(id, p, proxy))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -159,14 +159,11 @@ func TestObserverRegistrationFencesConcurrentDeletion(t *testing.T) {
 	if o, e := d.Resource(Observers).Namespace("wafl-system").Get(context.Background(), trafficName(id), meta.GetOptions{}); e != nil || o.Object["status"].(map[string]any)["draining"] != true {
 		t.Fatal("Observer does not record draining", e)
 	}
-	if v := legacyValue(t, k, id); !v.Draining || v.Closed {
-		t.Fatal("legacy marker does not record draining", v)
-	}
 	done, e := service.drained(context.Background(), string(p.UID))
 	if e != nil || done {
 		t.Fatal("unacknowledged gate allowed reuse")
 	}
-	_, e = service.Report(context.Background(), connect.NewRequest(&wf.TrafficReportRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: id}}, Sequence: 1, Closed: true}))
+	_, e = service.Report(context.Background(), report(id, 1, 0, 0, 0, true))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -214,7 +211,7 @@ func TestFinishCompletesAPIDeletionAfterCleanup(t *testing.T) {
 	}
 }
 
-func TestTrafficPagingSelectionAndClosedGateCounters(t *testing.T) {
+func TestTrafficPagingAndSelection(t *testing.T) {
 	app := ID(10, "app")
 	items := []*wf.Traffic{{Id: ID(13, "a"), App: &wf.App{Id: app}, Session: "first"}, {Id: ID(13, "b"), App: &wf.App{Id: app}, Session: "second"}, {Id: ID(13, "other"), App: &wf.App{Id: ID(10, "other")}}}
 	request := &wf.TrafficListRequest{Size: 1, Filters: []*wf.TrafficFilter{{App: &wf.AppRef{Key: &wf.AppRef_Id{Id: app}}}}}
@@ -235,12 +232,5 @@ func TestTrafficPagingSelectionAndClosedGateCounters(t *testing.T) {
 	selectFields(selected.ProtoReflect(), (&wf.TrafficSelect{Session: Ptr(true)}).ProtoReflect())
 	if len(selected.Id) != 16 || selected.Session != "first" || selected.App != nil {
 		t.Fatal("selection contract ignored")
-	}
-	record := &wf.Traffic{Id: ID(13, "closed"), Closed: true, Active: 1, Started: 2, Sequence: 1}
-	cm := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: trafficName(record.Id), Namespace: "wafl-system"}, Data: map[string]string{"value": trafficData(record)}}
-	service := &Traffic{Clients: &Clients{Kube: fake.NewClientset(cm), Dynamic: fakeDynamic()}, Namespace: "wafl-system"}
-	_, e = service.Report(context.Background(), connect.NewRequest(&wf.TrafficReportRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: record.Id}}, Sequence: 2, Closed: true, Started: 3, Active: 1}))
-	if connect.CodeOf(e) != connect.CodeFailedPrecondition {
-		t.Fatalf("closed observer admitted another request: %v", e)
 	}
 }

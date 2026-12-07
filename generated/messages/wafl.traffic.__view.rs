@@ -2,13 +2,14 @@
 // source: wafl/traffic.proto
 
 /// One observer's admission gate for a placement, or a proxy's cold-start
-/// requests for an App. Add supplies exactly one of placement or app. App-only
-/// Add registers waiting demand counted as one request (active=started=1,
-/// activation=true); the proxy reports how many requests it queues behind it in
-/// its statistics. Report closes it once its last request is admitted through a
-/// placement observer, cancelled, or timed out.
-/// Register before forwarding. closed is irreversible. Missing heartbeats NEVER
-/// prove that a stream ended or authorize endpoint reuse.
+/// requests for an App. Add supplies exactly one of placement or app; the
+/// registering proxy must name its own Pod (proxy_pod, proxy_pod_uid), which
+/// owns the record. App-only Add registers waiting demand (activation=true).
+/// Register before forwarding. closed is irreversible and means every stream the
+/// gate admitted has ended. The proxy only serves its counters; the leader reads
+/// them from the proxy and records closure. Load is never stored here: it is
+/// exported as controller metrics. Missing heartbeats NEVER prove that a stream
+/// ended or authorize endpoint reuse.
 #[derive(Clone, Debug, Default)]
 pub struct TrafficView<'a> {
     /// Field 1: `id`
@@ -23,20 +24,10 @@ pub struct TrafficView<'a> {
     >,
     /// Field 10: `session`
     pub session: &'a str,
-    /// Field 11: `sequence`
-    pub sequence: u64,
-    /// Field 12: `active`
-    pub active: u32,
-    /// Field 16: `started`
-    pub started: u64,
-    /// Field 17: `busy_ms`
-    pub busy_ms: u64,
     /// Field 18: `closed`
     pub closed: bool,
     /// Field 19: `draining`
     pub draining: bool,
-    /// Field 20: `date_seen`
-    pub date_seen: u64,
     /// Field 21: `revision`
     pub revision: u64,
     /// Field 22: `activation`
@@ -154,34 +145,6 @@ impl<'a> ::buffa::MessageView<'a> for TrafficView<'a> {
                 )?;
                 view.session = ::buffa::types::borrow_str(&mut cur)?;
             }
-            11u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.sequence = ::buffa::types::decode_uint64(&mut cur)?;
-            }
-            12u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.active = ::buffa::types::decode_uint32(&mut cur)?;
-            }
-            16u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.started = ::buffa::types::decode_uint64(&mut cur)?;
-            }
-            17u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.busy_ms = ::buffa::types::decode_uint64(&mut cur)?;
-            }
             18u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -195,13 +158,6 @@ impl<'a> ::buffa::MessageView<'a> for TrafficView<'a> {
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 view.draining = ::buffa::types::decode_bool(&mut cur)?;
-            }
-            20u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.date_seen = ::buffa::types::decode_uint64(&mut cur)?;
             }
             21u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -279,13 +235,8 @@ impl<'a> ::buffa::MessageView<'a> for TrafficView<'a> {
                 None => ::buffa::MessageField::none(),
             },
             session: self.session.to_string(),
-            sequence: self.sequence,
-            active: self.active,
-            started: self.started,
-            busy_ms: self.busy_ms,
             closed: self.closed,
             draining: self.draining,
-            date_seen: self.date_seen,
             revision: self.revision,
             activation: self.activation,
             proxy_pod: self.proxy_pod.to_string(),
@@ -331,26 +282,11 @@ impl<'a> ::buffa::ViewEncode<'a> for TrafficView<'a> {
         if !self.session.is_empty() {
             size += 1u32 + ::buffa::types::string_encoded_len(&self.session) as u32;
         }
-        if self.sequence != 0u64 {
-            size += 1u32 + ::buffa::types::uint64_encoded_len(self.sequence) as u32;
-        }
-        if self.active != 0u32 {
-            size += 1u32 + ::buffa::types::uint32_encoded_len(self.active) as u32;
-        }
-        if self.started != 0u64 {
-            size += 2u32 + ::buffa::types::uint64_encoded_len(self.started) as u32;
-        }
-        if self.busy_ms != 0u64 {
-            size += 2u32 + ::buffa::types::uint64_encoded_len(self.busy_ms) as u32;
-        }
         if self.closed {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
         if self.draining {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
-        }
-        if self.date_seen != 0u64 {
-            size += 2u32 + ::buffa::types::uint64_encoded_len(self.date_seen) as u32;
         }
         if self.revision != 0u64 {
             size += 2u32 + ::buffa::types::uint64_encoded_len(self.revision) as u32;
@@ -394,26 +330,11 @@ impl<'a> ::buffa::ViewEncode<'a> for TrafficView<'a> {
         if !self.session.is_empty() {
             ::buffa::types::put_string_field(10u32, &self.session, buf);
         }
-        if self.sequence != 0u64 {
-            ::buffa::types::put_uint64_field(11u32, self.sequence, buf);
-        }
-        if self.active != 0u32 {
-            ::buffa::types::put_uint32_field(12u32, self.active, buf);
-        }
-        if self.started != 0u64 {
-            ::buffa::types::put_uint64_field(16u32, self.started, buf);
-        }
-        if self.busy_ms != 0u64 {
-            ::buffa::types::put_uint64_field(17u32, self.busy_ms, buf);
-        }
         if self.closed {
             ::buffa::types::put_bool_field(18u32, self.closed, buf);
         }
         if self.draining {
             ::buffa::types::put_bool_field(19u32, self.draining, buf);
-        }
-        if self.date_seen != 0u64 {
-            ::buffa::types::put_uint64_field(20u32, self.date_seen, buf);
         }
         if self.revision != 0u64 {
             ::buffa::types::put_uint64_field(21u32, self.revision, buf);
@@ -469,46 +390,11 @@ impl<'__a> ::serde::Serialize for TrafficView<'__a> {
         if !::buffa::json_helpers::skip_if::is_empty_str(self.session) {
             __map.serialize_entry("session", self.session)?;
         }
-        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.sequence) {
-            __map
-                .serialize_entry(
-                    "sequence",
-                    &::buffa::json_helpers::ProtoJson(&self.sequence),
-                )?;
-        }
-        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.active) {
-            __map
-                .serialize_entry(
-                    "active",
-                    &::buffa::json_helpers::ProtoJson(&self.active),
-                )?;
-        }
-        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.started) {
-            __map
-                .serialize_entry(
-                    "started",
-                    &::buffa::json_helpers::ProtoJson(&self.started),
-                )?;
-        }
-        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.busy_ms) {
-            __map
-                .serialize_entry(
-                    "busyMs",
-                    &::buffa::json_helpers::ProtoJson(&self.busy_ms),
-                )?;
-        }
         if self.closed {
             __map.serialize_entry("closed", &self.closed)?;
         }
         if self.draining {
             __map.serialize_entry("draining", &self.draining)?;
-        }
-        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.date_seen) {
-            __map
-                .serialize_entry(
-                    "dateSeen",
-                    &::buffa::json_helpers::ProtoJson(&self.date_seen),
-                )?;
         }
         if !::buffa::json_helpers::skip_if::is_zero_u64(&self.revision) {
             __map
@@ -644,26 +530,6 @@ impl TrafficOwnedView {
     pub fn session(&self) -> &'_ str {
         self.0.reborrow().session
     }
-    /// Field 11: `sequence`
-    #[must_use]
-    pub fn sequence(&self) -> u64 {
-        self.0.reborrow().sequence
-    }
-    /// Field 12: `active`
-    #[must_use]
-    pub fn active(&self) -> u32 {
-        self.0.reborrow().active
-    }
-    /// Field 16: `started`
-    #[must_use]
-    pub fn started(&self) -> u64 {
-        self.0.reborrow().started
-    }
-    /// Field 17: `busy_ms`
-    #[must_use]
-    pub fn busy_ms(&self) -> u64 {
-        self.0.reborrow().busy_ms
-    }
     /// Field 18: `closed`
     #[must_use]
     pub fn closed(&self) -> bool {
@@ -673,11 +539,6 @@ impl TrafficOwnedView {
     #[must_use]
     pub fn draining(&self) -> bool {
         self.0.reborrow().draining
-    }
-    /// Field 20: `date_seen`
-    #[must_use]
-    pub fn date_seen(&self) -> u64 {
-        self.0.reborrow().date_seen
     }
     /// Field 21: `revision`
     #[must_use]

@@ -3,6 +3,9 @@ package wafl;
 import "wafl/traffic.proto";
 option go_package = "github.com/lesomnus/wafl/proto/wafl";
 service TrafficService {
+  // Deprecated: kept for one release so that proxies released before the
+  // leader read their statistics can finish their gates. Only a report of a
+  // closed gate without active streams is stored, as its closure.
   rpc Report(TrafficReportRequest) returns (Traffic);
   // Operator recovery only, after this observer and every connection it owned
   // have stopped. A heartbeat timeout alone is never sufficient evidence.

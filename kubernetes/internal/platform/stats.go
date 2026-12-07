@@ -13,9 +13,8 @@ import (
 	"sync"
 	"time"
 
-	wf "github.com/lesomnus/wafl/kubernetes/gen/wafl"
+	"connectrpc.com/connect"
 	core "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -30,14 +29,28 @@ const statsFresh = 5000
 const forgotten = 3
 
 // One observer in GET /stats of a proxy. 64-bit counters are JSON strings.
+// An activation gate names no placement.
 type gateSample struct {
-	ID      string `json:"id"`
+	ID        string `json:"id"`
+	Placement *struct {
+		ID string `json:"id"`
+	} `json:"placement"`
+	App struct {
+		ID string `json:"id"`
+	} `json:"app"`
 	Active  uint32 `json:"active"`
 	Started uint64 `json:"started,string"`
 	BusyMs  uint64 `json:"busyMs,string"`
 	Closed  bool   `json:"closed"`
 }
+
+// statsListsAll is the /stats version from which a proxy lists every gate it
+// has registered, activation gates included, until a while after its last
+// stream ended. An older proxy lists placement gates only.
+const statsListsAll = 2
+
 type proxyStats struct {
+	Version   int          `json:"version"`
 	Session   string       `json:"session"`
 	Observers []gateSample `json:"observers"`
 	Apps      []struct {
@@ -55,6 +68,7 @@ type proxyTarget struct {
 	success, failed int64 // last successful scrape; first failure since then
 	streak          int   // successful scrapes in a row
 	session         string
+	version         int
 	series          map[string]gateSample // by observer ID
 	waiting         map[string]uint32     // cold-start requests by base64 App ID
 	missing         map[string]int        // successful scrapes in a row without an open observer
@@ -67,6 +81,12 @@ type gateTotal struct {
 	busy, started, floor uint64
 }
 
+// Counters of one App over every proxy, for metrics. They only increase while
+// this replica leads.
+type appTotal struct {
+	busy, started uint64
+}
+
 // scraper is the leader's in-memory view of proxy counters. Only lifecycle
 // transitions of an observer reach the API; its load never does.
 type scraper struct {
@@ -74,6 +94,7 @@ type scraper struct {
 	client  *http.Client
 	targets map[types.UID]*proxyTarget
 	totals  map[string]*gateTotal // by observer ID
+	apps    map[string]*appTotal  // by base64 App ID
 	logged  int64
 }
 
@@ -143,7 +164,7 @@ func (c *Controller) scrape(ctx context.Context) {
 	}
 	for _, r := range records {
 		uid := types.UID(r.value.ProxyPodUid)
-		if uid == "" || final(r.value) {
+		if uid == "" || r.final() {
 			continue
 		}
 		if i := slices.IndexFunc(results, func(t *result) bool { return t.uid == uid }); i >= 0 {
@@ -179,15 +200,13 @@ func (c *Controller) scrape(ctx context.Context) {
 	wg.Wait()
 	now := time.Now().UnixMilli()
 	type closure struct {
-		id    []byte
-		owner string
+		record *trafficRecord
+		reason string
 	}
 	closures := []closure{}
 	s := &c.stats
 	s.mu.Lock()
-	if s.targets == nil {
-		s.targets, s.totals = map[types.UID]*proxyTarget{}, map[string]*gateTotal{}
-	}
+	s.init()
 	targets := map[types.UID]*proxyTarget{}
 	for _, r := range results {
 		t := s.targets[r.uid]
@@ -206,15 +225,22 @@ func (c *Controller) scrape(ctx context.Context) {
 		missing := map[string]int{}
 		for _, record := range records {
 			v := record.value
-			if record.observer == nil || types.UID(v.ProxyPodUid) != r.uid || final(v) || v.Activation {
+			if types.UID(v.ProxyPodUid) != r.uid || record.final() {
 				continue
 			}
 			id := B64(v.Id)
-			if _, present := next[id]; present || r.at-record.observer.GetCreationTimestamp().UnixMilli() <= statsFresh {
+			if g, present := next[id]; present {
+				if g.Closed && g.Active == 0 {
+					closures = append(closures, closure{record, "closed by its proxy"})
+				}
+				continue
+			}
+			// An older proxy never lists activation gates.
+			if v.Activation && r.stats.Version < statsListsAll || r.at-record.observer.GetCreationTimestamp().UnixMilli() <= statsFresh {
 				continue
 			}
 			if missing[id] = t.missing[id] + 1; missing[id] >= forgotten {
-				closures = append(closures, closure{v.Id, v.ProxyPodUid})
+				closures = append(closures, closure{record, "forgotten by its proxy"})
 			}
 		}
 		t.missing = missing
@@ -252,29 +278,46 @@ func (c *Controller) scrape(ctx context.Context) {
 	if report && len(idle) > 0 {
 		slog.Warn("proxy statistics unavailable from ready proxies without open observers", "targets", idle)
 	}
-	// A proxy keeps every gate whose closure it has not seen acknowledged and
-	// lists each registered one in /stats. An open observer missing from
-	// several successful answers of its owner is therefore one the owning
-	// process no longer has, for example after its container restarted while
-	// the Pod object stayed. That is an answer from the proxy itself, not an
-	// expired heartbeat: a failed or slow scrape never counts. The age bound
-	// covers registration: the proxy lists a gate once Add has answered, and
-	// it uses that answer only within its 2s RPC timeout; a later answer is
-	// replaced by a Get, which would see the closure and close the gate.
-	// Waiting observers never appear in /stats.
-	for _, f := range closures {
-		_, e := c.Traffic.update(ctx, f.id, func(r *trafficRecord) error {
-			if v := r.value; !final(v) && !v.Activation && v.ProxyPodUid == f.owner {
-				v.Closed, v.Active = true, 0
+	// A proxy keeps every gate it registered until a while after its last
+	// stream ended, and lists each in /stats; an older proxy lists placement
+	// gates until it has seen their closure acknowledged. An answer listing a
+	// gate closed with no active stream is the proxy's own account that the
+	// gate admits nothing and serves nothing: closure is irreversible there.
+	// An open observer missing from several successful answers of its owner
+	// is one the owning process no longer has, for example after its container
+	// restarted while the Pod object stayed. Both are answers from the proxy
+	// itself, not an expired heartbeat: a failed or slow scrape never counts.
+	// The age bound covers registration: the proxy lists a gate once Add has
+	// answered, and it uses that answer only within its 2s RPC timeout; a
+	// later answer is replaced by a Get, which would see the closure and close
+	// the gate. Closures are written by a few workers so that a proxy shutting
+	// down many gates at once does not hold up the next scrape for long.
+	work := make(chan closure)
+	var writers sync.WaitGroup
+	for range min(len(closures), 8) {
+		writers.Add(1)
+		go func() {
+			defer writers.Done()
+			for f := range work {
+				owner := f.record.value.ProxyPodUid
+				_, e := c.Traffic.update(ctx, f.record.value.Id, f.record.observer, func(r *trafficRecord) {
+					if r.value.ProxyPodUid == owner {
+						closeRecord(r)
+					}
+				})
+				if e != nil && connect.CodeOf(e) != connect.CodeNotFound {
+					slog.Error("close observer", "observer", UUID(f.record.value.Id), "reason", f.reason, "error", e)
+				} else if e == nil && f.reason != "closed by its proxy" {
+					slog.Info("closed observer", "observer", UUID(f.record.value.Id), "reason", f.reason)
+				}
 			}
-			return nil
-		})
-		if e != nil && !apierrors.IsNotFound(e) {
-			slog.Error("close observer forgotten by its proxy", "observer", UUID(f.id), "error", e)
-		} else if e == nil {
-			slog.Info("closed observer forgotten by its proxy", "observer", UUID(f.id))
-		}
+		}()
 	}
+	for _, f := range closures {
+		work <- f
+	}
+	close(work)
+	writers.Wait()
 }
 
 func fetchStats(ctx context.Context, client *http.Client, address string) (*proxyStats, error) {
@@ -305,7 +348,13 @@ func fetchStats(ctx context.Context, client *http.Client, address string) (*prox
 // a session is a baseline: its counters may span any time before it. A gate
 // that appears in a later scrape of a known session started after the
 // previous one, so its counters count from zero.
+func (s *scraper) init() {
+	if s.targets == nil {
+		s.targets, s.totals, s.apps = map[types.UID]*proxyTarget{}, map[string]*gateTotal{}, map[string]*appTotal{}
+	}
+}
 func (s *scraper) apply(t *proxyTarget, stats *proxyStats, at int64) map[string]gateSample {
+	s.init()
 	known := t.success > 0 && t.session == stats.Session
 	if !known {
 		t.series = nil
@@ -320,11 +369,21 @@ func (s *scraper) apply(t *proxyTarget, stats *proxyStats, at int64) map[string]
 		}
 		prev, ok := t.series[g.ID]
 		if ok || known {
-			total.busy += g.BusyMs - min(prev.BusyMs, g.BusyMs)
-			total.started += g.Started - min(prev.Started, g.Started)
+			busy, started := g.BusyMs-min(prev.BusyMs, g.BusyMs), g.Started-min(prev.Started, g.Started)
+			total.busy += busy
+			total.started += started
+			if g.Placement != nil {
+				app := s.apps[g.App.ID]
+				if app == nil {
+					app = &appTotal{}
+					s.apps[g.App.ID] = app
+				}
+				app.busy += busy
+				app.started += started
+			}
 		}
 	}
-	t.series, t.session, t.success, t.failed, t.err = next, stats.Session, at, 0, ""
+	t.series, t.session, t.version, t.success, t.failed, t.err = next, stats.Session, stats.Version, at, 0, ""
 	t.streak++
 	t.waiting = map[string]uint32{}
 	for _, a := range stats.Apps {
@@ -333,52 +392,78 @@ func (s *scraper) apply(t *proxyTarget, stats *proxyStats, at int64) map[string]
 	return next
 }
 
+// gateLoad is what scaling evaluates of one observer: its load and how
+// recent that is (seen, Unix ms). closed observers are no longer awaited.
+type gateLoad struct {
+	active          uint32
+	started, busyMs uint64
+	closed          bool
+	seen            int64
+}
+
 // observations returns what scaling evaluates. An observer owned by a proxy
 // Pod takes its counters from that proxy's statistics and is as fresh as the
 // owner's last successful scrape, so an unreachable owner holds scale-down
 // through the freshness rule. Busy time is carried forward from the scrape at
 // the current concurrency, as the proxy integrates it, so the one-second
-// scaling and scraping periods do not beat against each other. Observers
-// without an owner, and records only an older controller wrote, keep the
-// counters Report stored. Waiting observers are not in /stats; they take the
-// owner's freshness and the cold-start requests it reports for their App, and
-// no busy time.
-func (s *scraper) observations(values []*wf.Traffic, now int64) []*wf.Traffic {
+// scaling and scraping periods do not beat against each other. An open
+// observer without an owner was registered by a controller released before
+// owners were required: nothing reports it, so it is never fresh and holds
+// scale-down until it is closed. An activation observer counts the cold-start
+// requests its owner reports for its App, at least one, and no busy time.
+func (s *scraper) observations(items []*trafficRecord, now int64) []gateLoad {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// A proxy registers one waiting observer per App and reports the requests
-	// queued behind it; an older proxy registers one per request and reports
-	// how many it has open. Each open waiting observer keeps the stored 1, and
-	// the first of an owner's for an App takes whatever the owner reports
+	// The owner's latest answer may already list the gate closed; its closure
+	// is being recorded.
+	closed := func(r *trafficRecord) bool {
+		if r.final() {
+			return true
+		}
+		t := s.targets[types.UID(r.value.ProxyPodUid)]
+		if t == nil || t.success == 0 {
+			return false
+		}
+		g, ok := t.series[B64(r.value.Id)]
+		return ok && g.Closed && g.Active == 0
+	}
+	// A proxy registers one activation observer per App and reports the
+	// requests queued behind it; an older one registered one per request and
+	// reports how many it has open. Each open activation observer counts one,
+	// and the first of an owner's for an App takes whatever the owner reports
 	// beyond them, so one observer counts every queued request while one per
-	// request is never multiplied. Without a scrape the stored 1 stays.
+	// request is never multiplied. Without a scrape each counts one.
 	queued := map[string]uint32{}
-	for _, v := range values {
-		if v.Activation && !v.Closed && v.ProxyPodUid != "" {
+	for _, r := range items {
+		if v := r.value; v.Activation && v.ProxyPodUid != "" && !closed(r) {
 			queued[v.ProxyPodUid+"/"+B64(v.App.GetId())]++
 		}
 	}
-	out := make([]*wf.Traffic, len(values))
-	for i, v := range values {
-		if out[i] = v; v.ProxyPodUid == "" {
+	out := make([]gateLoad, len(items))
+	for i, r := range items {
+		v, o := r.value, &out[i]
+		o.closed = closed(r)
+		if v.ProxyPodUid == "" {
+			if v.Activation && !o.closed {
+				o.active = 1
+			}
 			continue
 		}
-		o := clone(v)
-		out[i] = o
 		t := s.targets[types.UID(v.ProxyPodUid)]
-		o.DateSeen = 0
 		if t != nil {
-			o.DateSeen = uint64(max(0, t.success))
+			o.seen = max(0, t.success)
 		}
 		if v.Activation {
-			// Its stored busy time moves only on a lifecycle transition, by the
-			// whole wait at once; as a rate that is a spike, not load. While
-			// open, active already counts the waiting requests.
-			o.BusyMs = 0
+			// Its busy time is the whole wait; as a rate that is a spike, not
+			// load. While open, active already counts the waiting requests.
+			if o.closed {
+				continue
+			}
+			o.active = 1
 			key := v.ProxyPodUid + "/" + B64(v.App.GetId())
-			if n, open := queued[key]; open && !v.Closed && n > 0 && t != nil && t.success > 0 {
+			if n := queued[key]; n > 0 && t != nil && t.success > 0 {
 				if reported := t.waiting[B64(v.App.GetId())]; reported > n {
-					o.Active = max(o.Active, 1) + reported - n
+					o.active += reported - n
 				}
 				queued[key] = 0
 			}
@@ -386,22 +471,20 @@ func (s *scraper) observations(values []*wf.Traffic, now int64) []*wf.Traffic {
 		}
 		id := B64(v.Id)
 		total := s.totals[id]
-		o.Started, o.BusyMs = 0, 0
 		if total != nil {
-			o.Started, o.BusyMs = total.started, total.busy
+			o.started, o.busyMs = total.started, total.busy
 		}
 		if t == nil || t.success == 0 {
-			// Not scraped yet: the stored count is all there is.
+			// Not scraped yet: never fresh, so scale-down waits.
 			continue
 		}
-		o.Active = 0
 		if g, ok := t.series[id]; ok {
-			o.Active, o.Closed = g.Active, o.Closed || g.Closed
-			o.BusyMs += uint64(g.Active) * uint64(min(max(0, now-t.success), statsFresh))
+			o.active = g.Active
+			o.busyMs += uint64(g.Active) * uint64(min(max(0, now-t.success), statsFresh))
 		}
 		if total != nil {
-			total.floor = max(total.floor, o.BusyMs)
-			o.BusyMs = total.floor
+			total.floor = max(total.floor, o.busyMs)
+			o.busyMs = total.floor
 		}
 	}
 	return out

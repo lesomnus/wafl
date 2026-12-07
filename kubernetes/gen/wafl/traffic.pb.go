@@ -30,13 +30,8 @@ type Traffic struct {
 	App           *App                   `protobuf:"bytes,8,opt,name=app" json:"app,omitempty"`
 	Placement     *Placement             `protobuf:"bytes,9,opt,name=placement" json:"placement,omitempty"`
 	Session       string                 `protobuf:"bytes,10,opt,name=session" json:"session,omitempty"`
-	Sequence      uint64                 `protobuf:"varint,11,opt,name=sequence" json:"sequence,omitempty"`
-	Active        uint32                 `protobuf:"varint,12,opt,name=active" json:"active,omitempty"`
-	Started       uint64                 `protobuf:"varint,16,opt,name=started" json:"started,omitempty"`
-	BusyMs        uint64                 `protobuf:"varint,17,opt,name=busy_ms,json=busyMs" json:"busy_ms,omitempty"`
 	Closed        bool                   `protobuf:"varint,18,opt,name=closed" json:"closed,omitempty"`
 	Draining      bool                   `protobuf:"varint,19,opt,name=draining" json:"draining,omitempty"`
-	DateSeen      uint64                 `protobuf:"varint,20,opt,name=date_seen,json=dateSeen" json:"date_seen,omitempty"`
 	Revision      uint64                 `protobuf:"varint,21,opt,name=revision" json:"revision,omitempty"`
 	Activation    bool                   `protobuf:"varint,22,opt,name=activation" json:"activation,omitempty"`
 	ProxyPod      string                 `protobuf:"bytes,23,opt,name=proxy_pod,json=proxyPod" json:"proxy_pod,omitempty"`
@@ -110,34 +105,6 @@ func (x *Traffic) GetSession() string {
 	return ""
 }
 
-func (x *Traffic) GetSequence() uint64 {
-	if x != nil {
-		return x.Sequence
-	}
-	return 0
-}
-
-func (x *Traffic) GetActive() uint32 {
-	if x != nil {
-		return x.Active
-	}
-	return 0
-}
-
-func (x *Traffic) GetStarted() uint64 {
-	if x != nil {
-		return x.Started
-	}
-	return 0
-}
-
-func (x *Traffic) GetBusyMs() uint64 {
-	if x != nil {
-		return x.BusyMs
-	}
-	return 0
-}
-
 func (x *Traffic) GetClosed() bool {
 	if x != nil {
 		return x.Closed
@@ -150,13 +117,6 @@ func (x *Traffic) GetDraining() bool {
 		return x.Draining
 	}
 	return false
-}
-
-func (x *Traffic) GetDateSeen() uint64 {
-	if x != nil {
-		return x.DateSeen
-	}
-	return 0
 }
 
 func (x *Traffic) GetRevision() uint64 {
@@ -191,21 +151,16 @@ var File_wafl_traffic_proto protoreflect.FileDescriptor
 
 const file_wafl_traffic_proto_rawDesc = "" +
 	"\n" +
-	"\x12wafl/traffic.proto\x12\x04wafl\x1a\fpayday.proto\x1a\torm.proto\x1a\x0ewafl/app.proto\x1a\x14wafl/placement.proto\x1a\x18wafl/payday/tenant.proto\"\xc6\x05\n" +
+	"\x12wafl/traffic.proto\x12\x04wafl\x1a\fpayday.proto\x1a\torm.proto\x1a\x0ewafl/app.proto\x1a\x14wafl/placement.proto\x1a\x18wafl/payday/tenant.proto\"\xb8\x04\n" +
 	"\aTraffic\x12\x1b\n" +
 	"\x02id\x18\x01 \x01(\fB\v\xea\x82\x16\a\x10@(\x01\x82\x01\x00R\x02id\x12,\n" +
 	"\x06tenant\x18\x02 \x01(\v2\f.wafl.TenantB\x06\xf2\x82\x16\x02@\x01R\x06tenant\x12#\n" +
 	"\x03app\x18\b \x01(\v2\t.wafl.AppB\x06\xf2\x82\x16\x02@\x01R\x03app\x125\n" +
 	"\tplacement\x18\t \x01(\v2\x0f.wafl.PlacementB\x06\xf2\x82\x16\x028\x01R\tplacement\x12 \n" +
 	"\asession\x18\n" +
-	" \x01(\tB\x06\xea\x82\x16\x02@\x01R\asession\x12\"\n" +
-	"\bsequence\x18\v \x01(\x04B\x06\xaa\xc1\x16\x02\x10\x01R\bsequence\x12\x1e\n" +
-	"\x06active\x18\f \x01(\rB\x06\xaa\xc1\x16\x02\x10\x01R\x06active\x12 \n" +
-	"\astarted\x18\x10 \x01(\x04B\x06\xaa\xc1\x16\x02\x10\x01R\astarted\x12\x1f\n" +
-	"\abusy_ms\x18\x11 \x01(\x04B\x06\xaa\xc1\x16\x02\x10\x01R\x06busyMs\x12\x1e\n" +
+	" \x01(\tB\x06\xea\x82\x16\x02@\x01R\asession\x12\x1e\n" +
 	"\x06closed\x18\x12 \x01(\bB\x06\xaa\xc1\x16\x02\x10\x01R\x06closed\x12\"\n" +
-	"\bdraining\x18\x13 \x01(\bB\x06\xaa\xc1\x16\x02\x10\x01R\bdraining\x12#\n" +
-	"\tdate_seen\x18\x14 \x01(\x04B\x06\xaa\xc1\x16\x02\x10\x01R\bdateSeen\x12\"\n" +
+	"\bdraining\x18\x13 \x01(\bB\x06\xaa\xc1\x16\x02\x10\x01R\bdraining\x12\"\n" +
 	"\brevision\x18\x15 \x01(\x04B\x06\xea\x82\x16\x02@\x01R\brevision\x12&\n" +
 	"\n" +
 	"activation\x18\x16 \x01(\bB\x06\xaa\xc1\x16\x02\x10\x01R\n" +
@@ -217,7 +172,7 @@ const file_wafl_traffic_proto_rawDesc = "" +
 	"\x02id\x1a\x05\n" +
 	"\x03ref\x1a\x05\n" +
 	"\x03app d(\xe8\a0@B\x02\n" +
-	"\x00J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\r\x10\x0eJ\x04\b\x0e\x10\x0fJ\x04\b\x0f\x10\x10B*Z#github.com/lesomnus/wafl/proto/wafl\x92\x03\x02\b\x02b\beditionsp\xe8\a"
+	"\x00J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\v\x10\fJ\x04\b\f\x10\rJ\x04\b\r\x10\x0eJ\x04\b\x0e\x10\x0fJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11J\x04\b\x11\x10\x12J\x04\b\x14\x10\x15B*Z#github.com/lesomnus/wafl/proto/wafl\x92\x03\x02\b\x02b\beditionsp\xe8\a"
 
 var (
 	file_wafl_traffic_proto_rawDescOnce sync.Once

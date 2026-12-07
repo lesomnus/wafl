@@ -18,7 +18,8 @@ func TestProxyRoutingAndWake(t *testing.T) {
 	a.Object["spec"].(map[string]any)["scaling"] = map[string]any{"min": int64(0), "max": int64(2), "waiting": int64(1)}
 	spec.Replicas = 0
 	d := deployment(a, spec, nil)
-	clients := &Clients{Kube: fake.NewClientset(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "demo"}}), Dynamic: fakeDynamic(a)}
+	proxy := proxyPod("33333333-3333-4333-8333-333333333333")
+	clients := &Clients{Kube: fake.NewClientset(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "demo"}}, proxy), Dynamic: fakeDynamic(a)}
 	c := &Controller{Clients: clients, Namespace: "wafl-system"}
 	cached(t, c, false)
 	snapshot := c.routing()
@@ -28,19 +29,21 @@ func TestProxyRoutingAndWake(t *testing.T) {
 	route := snapshot.Routes[0]
 	traffic := &Traffic{Clients: clients, Namespace: "wafl-system"}
 	id := ID(13, "wait-1")
-	add := connect.NewRequest(&wf.TrafficAddRequest{Id: id, App: &wf.AppRef{Key: &wf.AppRef_Id{Id: route.App}}, Session: "proxy"})
+	add := connect.NewRequest(&wf.TrafficAddRequest{Id: id, App: &wf.AppRef{Key: &wf.AppRef_Id{Id: route.App}}, Session: "proxy", ProxyPod: proxy.Name, ProxyPodUid: string(proxy.UID)})
 	add.Header().Set("wafl-tenant", "demo")
 	observation, err := traffic.Add(ctx, add)
-	if err != nil || !observation.Msg.Activation || observation.Msg.Active != 1 {
+	if err != nil || !observation.Msg.Activation || observation.Msg.Closed {
 		t.Fatalf("waiting registration: %v %v", observation, err)
 	}
 	if _, err = traffic.Add(ctx, add); err != nil {
 		t.Fatal("idempotent Add", err)
 	}
-	other := connect.NewRequest(&wf.TrafficAddRequest{Id: ID(13, "wait-2"), App: add.Msg.App, Session: "proxy"})
+	// scaling.waiting bounds the requests each proxy queues; the controller
+	// counts no registrations against it.
+	other := connect.NewRequest(&wf.TrafficAddRequest{Id: ID(13, "wait-2"), App: add.Msg.App, Session: "proxy", ProxyPod: proxy.Name, ProxyPodUid: string(proxy.UID)})
 	other.Header().Set("wafl-tenant", "demo")
-	if _, err = traffic.Add(ctx, other); connect.CodeOf(err) != connect.CodeResourceExhausted {
-		t.Fatal("waiting limit", err)
+	if _, err = traffic.Add(ctx, other); err != nil {
+		t.Fatal("a second proxy's waiting registration was refused", err)
 	}
 	wake := connect.NewRequest(&wf.AppWakeRequest{Ref: add.Msg.App})
 	wake.Header().Set("wafl-tenant", "demo")
@@ -61,7 +64,7 @@ func TestProxyRoutingAndWake(t *testing.T) {
 		t.Fatal("Wake must request one execution", current, err)
 	}
 	closed, err := traffic.Report(ctx, connect.NewRequest(&wf.TrafficReportRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: id}}, Sequence: 1, Started: 1, Closed: true}))
-	if err != nil || !closed.Msg.Closed || closed.Msg.Active != 0 {
+	if err != nil || !closed.Msg.Closed {
 		t.Fatal("waiting close", closed, err)
 	}
 	delete(a.Object["spec"].(map[string]any), "scaling")

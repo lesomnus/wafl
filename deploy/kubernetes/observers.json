@@ -24,11 +24,6 @@
             "type": "string"
           },
           {
-            "jsonPath": ".status.active",
-            "name": "Active",
-            "type": "integer"
-          },
-          {
             "jsonPath": ".status.draining",
             "name": "Draining",
             "type": "boolean"
@@ -152,6 +147,11 @@
                   },
                   "closed": {
                     "type": "boolean"
+                  },
+                  "closedAt": {
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": "integer"
                   },
                   "dateSeen": {
                     "format": "int64",

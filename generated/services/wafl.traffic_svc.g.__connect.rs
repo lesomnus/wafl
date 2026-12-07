@@ -222,7 +222,9 @@ pub trait TrafficService: Send + Sync + 'static {
             > + Send + use<'a, Self>,
         >,
     > + Send;
-    /// Handle the Report RPC.
+    /// Deprecated: kept for one release so that proxies released before the
+    /// leader read their statistics can finish their gates. Only a report of a
+    /// closed gate without active streams is stored, as its closure.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
     ///

@@ -2,12 +2,12 @@ package platform
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	wf "github.com/lesomnus/wafl/kubernetes/gen/wafl"
-	"google.golang.org/protobuf/encoding/protojson"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -47,40 +47,6 @@ func addRequest(id []byte, p *core.Pod, proxy *core.Pod) *connect.Request[wf.Tra
 func report(id []byte, sequence uint64, active uint32, started, busy uint64, closed bool) *connect.Request[wf.TrafficReportRequest] {
 	return connect.NewRequest(&wf.TrafficReportRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: id}}, Sequence: sequence, Active: active, Started: started, BusyMs: busy, Closed: closed})
 }
-
-// legacyValue parses the marker as a reader released before Observers does:
-// unknown fields are rejected.
-func legacyValue(t *testing.T, k *fake.Clientset, id []byte) *wf.Traffic {
-	t.Helper()
-	cm, e := k.CoreV1().ConfigMaps("wafl-system").Get(context.Background(), trafficName(id), meta.GetOptions{})
-	if e != nil {
-		t.Fatal(e)
-	}
-	var v wf.Traffic
-	if e = protojson.Unmarshal([]byte(cm.Data["value"]), &v); e != nil {
-		t.Fatal("an older reader cannot parse the legacy marker", e)
-	}
-	return &v
-}
-
-// oldDrained is the check of a node released before Observers.
-func oldDrained(t *testing.T, k *fake.Clientset, uid types.UID) bool {
-	t.Helper()
-	items, e := k.CoreV1().ConfigMaps("wafl-system").List(context.Background(), meta.ListOptions{LabelSelector: Kind + "=traffic," + PodUID + "=" + string(uid)})
-	if e != nil {
-		t.Fatal(e)
-	}
-	for _, cm := range items.Items {
-		var v wf.Traffic
-		if e = protojson.Unmarshal([]byte(cm.Data["value"]), &v); e != nil {
-			t.Fatal(e)
-		}
-		if !v.Closed || v.Active != 0 {
-			return false
-		}
-	}
-	return true
-}
 func observerWrites(d *dynamicfake.FakeDynamicClient) int {
 	n := 0
 	for _, a := range d.Actions() {
@@ -90,19 +56,30 @@ func observerWrites(d *dynamicfake.FakeDynamicClient) int {
 	}
 	return n
 }
-func legacyWrites(k *fake.Clientset) int {
-	n := 0
-	for _, a := range k.Actions() {
-		if a.GetResource().Resource == "configmaps" && (a.GetVerb() == "create" || a.GetVerb() == "update") {
-			n++
-		}
+
+// putObserver stores an Observer with the given status, as some controller
+// wrote it. A nil status is a registration never updated.
+func putObserver(t *testing.T, d *dynamicfake.FakeDynamicClient, p *core.Pod, name string, owner *core.Pod, status map[string]any) []byte {
+	t.Helper()
+	v := &wf.Traffic{Id: ID(13, name), Session: "gateway", Placement: &wf.Placement{Id: placementID(p)}}
+	var owners []meta.OwnerReference
+	if owner != nil {
+		owners = []meta.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: owner.Name, UID: owner.UID, BlockOwnerDeletion: Ptr(false)}}
 	}
-	return n
+	o := newObserver("wafl-system", v, p.Namespace, "", p.Labels[AppUID], p, owners)
+	if status != nil {
+		o.Object["status"] = status
+	}
+	if _, e := d.Resource(Observers).Namespace("wafl-system").Create(context.Background(), o, meta.CreateOptions{}); e != nil {
+		t.Fatal(e)
+	}
+	return v.Id
 }
 
-// The Observer of a proxy Pod and its legacy ConfigMap only change on
-// registration, draining and closure, and an older node reads it correctly.
-func TestLegacyMarkerFollowsLifecycleOnly(t *testing.T) {
+// An older proxy reports every gate every 500ms. The compatibility Report
+// answers those reports without touching the API; only a closed gate without
+// active streams is stored, once, as its closure.
+func TestReportStoresOnlyFinalClosure(t *testing.T) {
 	ctx := context.Background()
 	p, proxy := execution(), proxyPod("33333333-3333-4333-8333-333333333333")
 	service, k, d := trafficFixture(p, proxy)
@@ -117,149 +94,80 @@ func TestLegacyMarkerFollowsLifecycleOnly(t *testing.T) {
 	if _, found := o.Object["status"]; found {
 		t.Fatal("registration of a ready Pod wrote status")
 	}
-	if oldDrained(t, k, p.UID) || legacyWrites(k) != 1 {
-		t.Fatal("registration is not visible to an older node")
-	}
+	k.ClearActions()
+	d.ClearActions()
 	for n := uint64(1); n <= 3; n++ {
-		if _, e = service.Report(ctx, report(id, n, 1, 1, 500*n, false)); e != nil {
-			t.Fatal(e)
+		if v, e := service.Report(ctx, report(id, n, 1, 1, 500*n, false)); e != nil || v.Msg.Closed || v.Msg.Draining {
+			t.Fatal(v, e)
 		}
 	}
-	if legacyWrites(k) != 1 {
-		t.Fatalf("Report wrote the legacy ConfigMap %d times", legacyWrites(k)-1)
+	// Closed with a stream still active is not yet a lifecycle fact.
+	if v, e := service.Report(ctx, report(id, 4, 1, 1, 2000, true)); e != nil || v.Msg.Closed {
+		t.Fatal(v, e)
 	}
-	// The leader pulls the counters of an owned observer from its proxy.
-	if n := observerWrites(d); n != 0 {
-		t.Fatalf("Report of an owned open observer wrote it %d times", n)
+	if n := len(k.Actions()) + len(d.Actions()); n != 0 {
+		t.Fatalf("reports of an open gate made %d API requests: %v %v", n, k.Actions(), d.Actions())
 	}
-	if v := legacyValue(t, k, id); v.BusyMs != 0 || v.Closed {
-		t.Fatal("legacy counters changed", v)
-	}
-	if done, e := service.drained(ctx, string(p.UID)); e != nil || done || oldDrained(t, k, p.UID) {
+	if done, e := service.drained(ctx, string(p.UID)); e != nil || done {
 		t.Fatal("open gate allowed reuse", e)
 	}
-	// Closing with a stream still active is not yet a lifecycle fact for the node.
-	if _, e = service.Report(ctx, report(id, 4, 1, 1, 2000, true)); e != nil {
-		t.Fatal(e)
+	d.ClearActions()
+	v, e := service.Report(ctx, report(id, 5, 0, 1, 2100, true))
+	if e != nil || !v.Msg.Closed {
+		t.Fatal("final report was not answered closed", v, e)
 	}
-	if legacyWrites(k) != 1 || oldDrained(t, k, p.UID) {
-		t.Fatal("closed gate with an active stream changed the legacy marker")
-	}
-	o, _ = d.Resource(Observers).Namespace("wafl-system").Get(ctx, trafficName(id), meta.GetOptions{})
-	if active, _, _ := unstructured.NestedInt64(o.Object, "status", "active"); active != 1 || observerWrites(d) != 1 {
-		t.Fatal("closure with an active stream was not stored with its streams", o.Object["status"])
-	}
-	// Streams ending after closure are no transition until the last one.
-	if _, e = service.Report(ctx, report(id, 5, 1, 1, 2050, true)); e != nil || observerWrites(d) != 1 {
-		t.Fatal("unchanged lifecycle wrote the Observer", e)
-	}
-	if _, e = service.Report(ctx, report(id, 6, 0, 1, 2100, true)); e != nil {
-		t.Fatal(e)
-	}
-	if observerWrites(d) != 2 || legacyWrites(k) != 2 || !oldDrained(t, k, p.UID) {
-		t.Fatal("closure did not reach an older node")
+	if len(d.Actions()) != 2 || observerWrites(d) != 1 {
+		t.Fatalf("final report: %v", d.Actions())
 	}
 	if done, e := service.drained(ctx, string(p.UID)); e != nil || !done {
 		t.Fatal("closed gate did not allow cleanup", e)
 	}
+	// The proxy reports the closure again until it reads the answer.
+	d.ClearActions()
+	if v, e = service.Report(ctx, report(id, 6, 0, 1, 2100, true)); e != nil || !v.Msg.Closed || observerWrites(d) != 0 {
+		t.Fatal("repeated final report", v, e, d.Actions())
+	}
+	for _, a := range k.Actions() {
+		if a.GetResource().Resource == "configmaps" {
+			t.Fatal("traffic touched a ConfigMap", a)
+		}
+	}
 }
 
-// Records written by an older controller have no Observer. They are read,
-// reported and closed as before.
-func TestLegacyOnlyRecordsAreRead(t *testing.T) {
+// A controller released before this one stored closure with the streams still
+// open as {closed: true, active: n} and the time of closure as dateSeen. That
+// closure is not final; one with no active stream is, and ages from dateSeen.
+func TestOlderControllerStatusIsRead(t *testing.T) {
 	ctx := context.Background()
-	p := execution()
-	service, k, _ := trafficFixture(p)
-	id := ID(13, "old")
-	v := &wf.Traffic{Id: id, Session: "gateway", Tenant: &wf.Tenant{Id: ID(1, "demo")}, Placement: &wf.Placement{Id: placementID(p)}, App: &wf.App{Id: ID(10, p.Labels[AppUID])}, DateSeen: uint64(time.Now().UnixMilli())}
-	cm := legacyRecord("wafl-system", v, map[string]string{Managed: "true", Kind: "traffic", PodUID: string(p.UID), AppUID: p.Labels[AppUID]}, map[string]string{"namespace": p.Namespace, "pod": p.Name}, nil)
-	if _, e := k.CoreV1().ConfigMaps("wafl-system").Create(ctx, cm, meta.CreateOptions{}); e != nil {
-		t.Fatal(e)
-	}
+	p, proxy := execution(), proxyPod("33333333-3333-4333-8333-333333333333")
+	service, _, d := trafficFixture(p, proxy)
+	old := time.Now().Add(-time.Hour).UnixMilli()
+	open := putObserver(t, d, p, "open", proxy, map[string]any{"draining": true, "closed": true, "active": int64(1), "started": int64(1), "sequence": int64(4), "dateSeen": old})
 	if done, e := service.drained(ctx, string(p.UID)); e != nil || done {
-		t.Fatal("legacy record ignored", e)
+		t.Fatal("closure with an active stream released the execution", e)
 	}
-	if all, e := service.all(ctx, p.Labels[AppUID]); e != nil || len(all) != 1 {
-		t.Fatal("legacy record missing from App traffic", e)
-	}
-	if got, e := service.Get(ctx, connect.NewRequest(&wf.TrafficGetRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: id}}})); e != nil || got.Msg.Session != "gateway" {
-		t.Fatal("legacy record not served", e)
-	}
-	if _, e := service.Report(ctx, report(id, 1, 1, 1, 100, false)); e != nil {
+	if _, e := service.Report(ctx, report(open, 9, 0, 1, 100, true)); e != nil {
 		t.Fatal(e)
 	}
-	if v := legacyValue(t, k, id); v.BusyMs != 100 {
-		t.Fatal("legacy record did not take the report", v)
+	r, e := service.get(ctx, open)
+	if e != nil || !r.final() || r.closedAt < time.Now().Add(-time.Minute).UnixMilli() {
+		t.Fatal("final report did not complete the closure", r, e)
 	}
-	if _, e := service.Close(ctx, connect.NewRequest(&wf.TrafficCloseRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: id}}, Withdrawn: true})); e != nil {
-		t.Fatal(e)
+	if _, found := r.observer.Object["status"].(map[string]any)["active"]; found {
+		t.Fatal("counters were written back", r.observer.Object["status"])
 	}
 	if done, e := service.drained(ctx, string(p.UID)); e != nil || !done {
-		t.Fatal("closed legacy record held the execution", e)
+		t.Fatal("closed gate held the execution", e)
 	}
-}
-
-// With both records present either one may carry the later facts: an older
-// controller may have taken Reports or the Close, or a marker write failed.
-func TestObserverAndLegacyRecordsMerge(t *testing.T) {
-	ctx := context.Background()
-	p := execution()
-	service, k, d := trafficFixture(p)
-	id := ID(13, "both")
-	if _, e := service.Add(ctx, addRequest(id, p, nil)); e != nil {
-		t.Fatal(e)
-	}
-	if _, e := service.Report(ctx, report(id, 1, 1, 1, 100, false)); e != nil {
-		t.Fatal(e)
-	}
-	// An older controller takes a later report.
-	cm, _ := k.CoreV1().ConfigMaps("wafl-system").Get(ctx, trafficName(id), meta.GetOptions{})
-	v := legacyValue(t, k, id)
-	v.Sequence, v.Active, v.Started, v.BusyMs = 2, 2, 2, 700
-	cm.Data["value"] = trafficData(v)
-	if _, e := k.CoreV1().ConfigMaps("wafl-system").Update(ctx, cm, meta.UpdateOptions{}); e != nil {
-		t.Fatal(e)
-	}
-	all, e := service.all(ctx, p.Labels[AppUID])
-	if e != nil || len(all) != 1 || all[0].BusyMs != 700 || all[0].Active != 2 {
-		t.Fatal("merged record lost the later report", all, e)
-	}
-	// The Observer is closed but the marker write was lost.
-	o, _ := d.Resource(Observers).Namespace("wafl-system").Get(ctx, trafficName(id), meta.GetOptions{})
-	closed := &wf.Traffic{Sequence: 3, Started: 2, BusyMs: 800, Closed: true, Draining: true}
-	_ = unstructured.SetNestedField(o.Object, observerStatus(closed), "status")
-	if _, e = d.Resource(Observers).Namespace("wafl-system").UpdateStatus(ctx, o, meta.UpdateOptions{}); e != nil {
-		t.Fatal(e)
-	}
-	if done, e := service.drained(ctx, string(p.UID)); e != nil || !done || oldDrained(t, k, p.UID) {
-		t.Fatal("closure is not read from the Observer", e)
-	}
-	// The proxy acknowledges again and the marker follows.
-	if _, e = service.Report(ctx, report(id, 4, 0, 2, 800, true)); e != nil {
-		t.Fatal(e)
-	}
-	if !oldDrained(t, k, p.UID) {
-		t.Fatal("repeated closure did not repair the legacy marker")
-	}
-	// An older controller closes a gate whose Observer stays open.
-	other := ID(13, "closed-elsewhere")
-	if _, e = service.Add(ctx, addRequest(other, p, nil)); e != nil {
-		t.Fatal(e)
-	}
-	cm, _ = k.CoreV1().ConfigMaps("wafl-system").Get(ctx, trafficName(other), meta.GetOptions{})
-	v = legacyValue(t, k, other)
-	v.Closed, v.Active, v.Draining = true, 0, true
-	cm.Data["value"] = trafficData(v)
-	if _, e = k.CoreV1().ConfigMaps("wafl-system").Update(ctx, cm, meta.UpdateOptions{}); e != nil {
-		t.Fatal(e)
-	}
-	if done, e := service.drained(ctx, string(p.UID)); e != nil || !done {
-		t.Fatal("closure recorded by an older controller is ignored", e)
+	done := putObserver(t, d, p, "done", proxy, map[string]any{"draining": true, "closed": true, "active": int64(0), "dateSeen": old})
+	if r, e = service.get(ctx, done); e != nil || !r.final() || r.closedAt != old {
+		t.Fatal("closure time of an older controller", r, e)
 	}
 }
 
 // The proxy Pod owns its observers. Its deletion is read from the API by UID
-// and releases the executions it observed; an unverified owner is refused.
+// and releases the executions it observed; an unverified owner is refused, and
+// so is a registration naming no proxy Pod.
 func TestProxyPodOwnsObservers(t *testing.T) {
 	ctx := context.Background()
 	p, proxy := execution(), proxyPod("33333333-3333-4333-8333-333333333333")
@@ -276,16 +184,20 @@ func TestProxyPodOwnsObservers(t *testing.T) {
 			t.Fatal("unverified proxy Pod accepted", bad, e)
 		}
 	}
+	_, e := service.Add(ctx, addRequest(ID(13, "unowned"), p, nil))
+	if connect.CodeOf(e) != connect.CodeFailedPrecondition || !strings.Contains(e.Error(), "WAFL_POD_NAME") || !strings.Contains(e.Error(), "WAFL_POD_UID") {
+		t.Fatal("registration without a proxy Pod", e)
+	}
+	if _, e = d.Resource(Observers).Namespace("wafl-system").Get(ctx, trafficName(ID(13, "unowned")), meta.GetOptions{}); !apierrors.IsNotFound(e) {
+		t.Fatal("refused registration was stored", e)
+	}
 	id := ID(13, "owned")
-	if _, e := service.Add(ctx, addRequest(id, p, proxy)); e != nil {
+	if _, e = service.Add(ctx, addRequest(id, p, proxy)); e != nil {
 		t.Fatal(e)
 	}
 	o, _ := d.Resource(Observers).Namespace("wafl-system").Get(ctx, trafficName(id), meta.GetOptions{})
-	cm, _ := k.CoreV1().ConfigMaps("wafl-system").Get(ctx, trafficName(id), meta.GetOptions{})
-	for _, owners := range [][]meta.OwnerReference{o.GetOwnerReferences(), cm.OwnerReferences} {
-		if len(owners) != 1 || owners[0].Kind != "Pod" || owners[0].UID != proxy.UID || owners[0].BlockOwnerDeletion == nil || *owners[0].BlockOwnerDeletion || owners[0].Controller != nil {
-			t.Fatal("record is not owned by the proxy Pod", owners)
-		}
+	if owners := o.GetOwnerReferences(); len(owners) != 1 || owners[0].Kind != "Pod" || owners[0].UID != proxy.UID || owners[0].BlockOwnerDeletion == nil || *owners[0].BlockOwnerDeletion || owners[0].Controller != nil {
+		t.Fatal("record is not owned by the proxy Pod", owners)
 	}
 	if got, _ := service.Get(ctx, connect.NewRequest(&wf.TrafficGetRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: id}}})); got.Msg.ProxyPodUid != string(proxy.UID) {
 		t.Fatal("owner missing from the observer")
@@ -303,57 +215,93 @@ func TestProxyPodOwnsObservers(t *testing.T) {
 	if done, e := service.drained(ctx, string(p.UID)); e != nil || !done {
 		t.Fatal("observer of a deleted proxy Pod held the execution", e)
 	}
-	// An older proxy names no Pod; its observer is never released this way.
-	if _, e := service.Add(ctx, addRequest(ID(13, "unowned"), p, nil)); e != nil {
-		t.Fatal(e)
-	}
+	// An observer an older controller stored without an owner is never
+	// released this way.
+	putObserver(t, d, p, "older", nil, nil)
 	if done, e := service.drained(ctx, string(p.UID)); e != nil || done {
 		t.Fatal("unowned open gate allowed reuse", e)
 	}
 }
 
-// The leader collects acknowledged records of both formats after retention,
-// and never an open one.
+// The leader collects closed Observers after retention, and never an open one.
 func TestReapCollectsAcknowledgedTraffic(t *testing.T) {
 	ctx := context.Background()
 	kube := fake.NewClientset()
 	c := &Controller{Clients: &Clients{Kube: kube, Dynamic: fakeDynamic()}, Namespace: "wafl-system"}
 	c.Traffic = &Traffic{Clients: c.Clients, Namespace: c.Namespace}
 	cached(t, c, true)
-	old := uint64(time.Now().Add(-time.Hour).UnixMilli())
-	put := func(name string, observer, legacy bool, v *wf.Traffic) {
-		v.Id, v.Session, v.DateSeen = ID(13, name), "gateway", old
-		v.App = &wf.App{Id: ID(10, "app")}
-		cm := waitingRecord(c.Namespace, "demo", "example", "app", v, nil)
-		if legacy {
-			if _, e := kube.CoreV1().ConfigMaps(c.Namespace).Create(ctx, cm, meta.CreateOptions{}); e != nil {
-				t.Fatal(e)
-			}
-		}
-		if observer {
-			o := observerObject(cm, v)
-			_ = unstructured.SetNestedField(o.Object, observerStatus(v), "status")
-			if _, e := c.Clients.Dynamic.Resource(Observers).Namespace(c.Namespace).Create(ctx, o, meta.CreateOptions{}); e != nil {
-				t.Fatal(e)
-			}
-		}
-	}
-	put("both", true, true, &wf.Traffic{Closed: true})
-	put("legacy", false, true, &wf.Traffic{Closed: true})
-	put("open", true, true, &wf.Traffic{Active: 1, Started: 1})
+	p := execution()
+	d := c.Clients.Dynamic.(*dynamicfake.FakeDynamicClient)
+	old, recent := time.Now().Add(-time.Hour).UnixMilli(), time.Now().UnixMilli()
+	putObserver(t, d, p, "closed", nil, map[string]any{"draining": false, "closed": true, "closedAt": old})
+	putObserver(t, d, p, "older", nil, map[string]any{"closed": true, "active": int64(0), "dateSeen": old})
+	putObserver(t, d, p, "recent", nil, map[string]any{"draining": false, "closed": true, "closedAt": recent})
+	putObserver(t, d, p, "streaming", nil, map[string]any{"closed": true, "active": int64(1), "dateSeen": old})
+	putObserver(t, d, p, "open", nil, nil)
 	eventually(t, "caches did not see the records", func() bool {
 		items, _ := c.cache.traffic(labels.Set{Kind: "traffic"})
-		return len(items) == 3
+		return len(items) == 5
 	})
 	if e := c.reap(ctx); e != nil {
 		t.Fatal(e)
 	}
-	for _, name := range []string{"both", "legacy", "open"} {
-		_, oe := c.Clients.Dynamic.Resource(Observers).Namespace(c.Namespace).Get(ctx, trafficName(ID(13, name)), meta.GetOptions{})
-		_, ce := kube.CoreV1().ConfigMaps(c.Namespace).Get(ctx, trafficName(ID(13, name)), meta.GetOptions{})
-		kept := name == "open"
-		if kept != (ce == nil) || name != "legacy" && kept != (oe == nil) || !kept && (!apierrors.IsNotFound(ce) || name == "both" && !apierrors.IsNotFound(oe)) {
-			t.Fatalf("%s: observer %v, legacy %v", name, oe, ce)
+	for name, kept := range map[string]bool{"closed": false, "older": false, "recent": true, "streaming": true, "open": true} {
+		_, e := d.Resource(Observers).Namespace(c.Namespace).Get(ctx, trafficName(ID(13, name)), meta.GetOptions{})
+		if kept != (e == nil) || !kept && !apierrors.IsNotFound(e) {
+			t.Fatalf("%s: %v", name, e)
 		}
+	}
+}
+
+// A new leader deletes every wafl-traffic-* ConfigMap once: one list and one
+// delete per marker. Other ConfigMaps, such as execution receipts, stay.
+func TestLeaderDeletesLegacyTrafficRecords(t *testing.T) {
+	ctx := context.Background()
+	marker := func(name, value string) *core.ConfigMap {
+		return &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: trafficName(ID(13, name)), Namespace: "wafl-system", UID: types.UID(name), Labels: map[string]string{Managed: "true", Kind: "traffic"}}, Data: map[string]string{"value": value}}
+	}
+	receipt := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: "wafl-execution-x", Namespace: "wafl-system", Labels: map[string]string{Managed: "true", Kind: "execution"}}}
+	kube := fake.NewClientset(marker("mirrored", `{"active":1}`), marker("closed", `{"closed":true}`), marker("open", `{"active":1}`), receipt)
+	c := &Controller{Clients: &Clients{Kube: kube, Dynamic: fakeDynamic()}, Namespace: "wafl-system"}
+	c.Traffic = &Traffic{Clients: c.Clients, Namespace: c.Namespace}
+	cached(t, c, true)
+	putObserver(t, c.Clients.Dynamic.(*dynamicfake.FakeDynamicClient), execution(), "mirrored", nil, nil)
+	eventually(t, "Observer not cached", func() bool { return len(c.cache.observers.GetStore().List()) == 1 })
+	kube.ClearActions()
+	if e := c.collectLegacyTraffic(ctx); e != nil {
+		t.Fatal(e)
+	}
+	verbs := map[string]int{}
+	for _, a := range kube.Actions() {
+		verbs[a.GetVerb()]++
+	}
+	if verbs["list"] != 1 || verbs["delete"] != 3 || len(kube.Actions()) != 4 {
+		t.Fatal("cleanup requests", kube.Actions())
+	}
+	left, e := kube.CoreV1().ConfigMaps("wafl-system").List(ctx, meta.ListOptions{})
+	if e != nil || len(left.Items) != 1 || left.Items[0].Name != receipt.Name {
+		t.Fatal("ConfigMaps left", left, e)
+	}
+	kube.ClearActions()
+	if e := c.collectLegacyTraffic(ctx); e != nil || len(kube.Actions()) != 1 {
+		t.Fatal("a second leader start", kube.Actions(), e)
+	}
+}
+
+// A stored status carries only lifecycle facts.
+func TestObserverStatusHasNoCounters(t *testing.T) {
+	p, proxy := execution(), proxyPod("33333333-3333-4333-8333-333333333333")
+	service, _, d := trafficFixture(p, proxy)
+	id := ID(13, "gate")
+	if _, e := service.Add(context.Background(), addRequest(id, p, proxy)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := service.Close(context.Background(), connect.NewRequest(&wf.TrafficCloseRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: id}}, Withdrawn: true})); e != nil {
+		t.Fatal(e)
+	}
+	o, _ := d.Resource(Observers).Namespace("wafl-system").Get(context.Background(), trafficName(id), meta.GetOptions{})
+	status, _, _ := unstructured.NestedMap(o.Object, "status")
+	if len(status) != 3 || status["closed"] != true || status["draining"] != true || status["closedAt"] == nil {
+		t.Fatal("status", status)
 	}
 }

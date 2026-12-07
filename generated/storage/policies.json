@@ -900,25 +900,10 @@
       "activation": {
         "stamped": true
       },
-      "active": {
-        "stamped": true
-      },
-      "busy_ms": {
-        "stamped": true
-      },
       "closed": {
         "stamped": true
       },
-      "date_seen": {
-        "stamped": true
-      },
       "draining": {
-        "stamped": true
-      },
-      "sequence": {
-        "stamped": true
-      },
-      "started": {
         "stamped": true
       }
     },

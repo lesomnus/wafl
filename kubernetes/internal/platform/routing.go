@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"time"
 
 	"connectrpc.com/connect"
 	wf "github.com/lesomnus/wafl/kubernetes/gen/wafl"
@@ -128,55 +127,4 @@ func (a *AppAPI) Wake(ctx context.Context, request *connect.Request[wf.AppWakeRe
 		return nil, err
 	}
 	return connect.NewResponse(value), nil
-}
-
-// App-only observers cover waiting demand; they never authorize an upstream
-// connection. The placement observer must be admitted before this one closes.
-func (t *Traffic) addWaiting(ctx context.Context, r *connect.Request[wf.TrafficAddRequest], owners []meta.OwnerReference) (*connect.Response[wf.Traffic], error) {
-	api := &AppAPI{Clients: t.Clients}
-	ns, err := api.tenant(ctx, r.Header())
-	if err != nil {
-		return nil, err
-	}
-	a, err := api.get(ctx, ns, r.Msg.App)
-	if err != nil {
-		return nil, err
-	}
-	spec, err := decodeApp(a)
-	if err != nil {
-		return nil, err
-	}
-	if a.GetDeletionTimestamp() != nil || spec.Scaling == nil && spec.Replicas == 0 {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("App is suspended or deleting"))
-	}
-	v := &wf.Traffic{Id: r.Msg.GetId(), Session: r.Msg.GetSession(), Tenant: &wf.Tenant{Id: ID(1, ns)}, App: &wf.App{Id: ID(10, string(a.GetUID()))}, Activation: true, Active: 1, Started: 1, DateSeen: uint64(time.Now().UnixMilli()), ProxyPod: r.Msg.ProxyPod, ProxyPodUid: r.Msg.ProxyPodUid}
-	v, err = t.create(ctx, waitingRecord(t.Namespace, ns, a.GetName(), string(a.GetUID()), v, owners), v, func(old *wf.Traffic) bool {
-		return old.Session == v.Session && old.Activation && UUID(old.App.GetId()) == UUID(v.App.Id)
-	})
-	if err != nil {
-		return nil, err
-	}
-	limit := uint32(128)
-	if spec.Scaling != nil {
-		limit = spec.Scaling.Waiting
-	}
-	observations, err := t.all(ctx, string(a.GetUID()))
-	if err != nil {
-		return nil, err
-	}
-	waiting := uint64(0)
-	for _, o := range observations {
-		if o.Activation && !o.Closed {
-			waiting += uint64(o.Active)
-		}
-	}
-	if waiting > uint64(limit) {
-		_, _ = t.update(ctx, v.Id, func(r *trafficRecord) error { r.value.Active = 0; r.value.Closed = true; return nil })
-		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("activation queue full"))
-	}
-	return connect.NewResponse(v), nil
-}
-
-func waitingRecord(namespace, tenant, name, uid string, v *wf.Traffic, owners []meta.OwnerReference) *core.ConfigMap {
-	return legacyRecord(namespace, v, map[string]string{Managed: "true", Kind: "traffic", AppUID: uid}, map[string]string{"namespace": tenant, "app": name}, owners)
 }

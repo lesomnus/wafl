@@ -176,8 +176,10 @@ func definition() object {
 }
 
 // One Traffic observer. spec is its identity and never changes; status holds
-// the lifecycle facts. The counters in status are transitional: they move to
-// proxy statistics and leave this object in a later release.
+// the lifecycle facts. closedAt is when closure was recorded, in Unix ms. The
+// counters in status are no longer written; a controller released before
+// stored them, and active is still read so that a closure it stored with open
+// streams is not taken as final. They leave the schema in a later release.
 func observer() object {
 	str := func() object { return object{"type": "string"} }
 	count := func() object { return object{"type": "integer", "format": "int64", "minimum": 0} }
@@ -194,7 +196,7 @@ func observer() object {
 			"pod": object{"type": "object", "required": []string{"namespace", "name", "uid"}, "properties": object{"namespace": name, "name": name, "uid": uid}},
 		}}
 	status := object{"type": "object", "properties": object{
-		"draining": object{"type": "boolean"}, "closed": object{"type": "boolean"},
+		"draining": object{"type": "boolean"}, "closed": object{"type": "boolean"}, "closedAt": count(),
 		"sequence": count(), "active": count(), "started": count(), "busyMs": count(), "dateSeen": count(),
 	}}
 	return object{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": object{"name": "observers.wafl.opt.td"}, "spec": object{
@@ -202,7 +204,6 @@ func observer() object {
 		"versions": []any{object{"name": "v1alpha1", "served": true, "storage": true, "subresources": object{"status": object{}},
 			"additionalPrinterColumns": []any{
 				object{"name": "Pod", "type": "string", "jsonPath": ".spec.pod.name"},
-				object{"name": "Active", "type": "integer", "jsonPath": ".status.active"},
 				object{"name": "Draining", "type": "boolean", "jsonPath": ".status.draining"},
 				object{"name": "Closed", "type": "boolean", "jsonPath": ".status.closed"},
 				object{"name": "Age", "type": "date", "jsonPath": ".metadata.creationTimestamp"},

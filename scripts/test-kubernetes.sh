@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 # current Kubernetes context. Build hosts may use a remote Docker daemon.
 cluster=${WAFL_TEST_CLUSTER:-wafl-test}
 image=${WAFL_TEST_IMAGE:-wafl:kubernetes-test}
-baseline=${WAFL_TEST_BASELINE_IMAGE:-wafl:kubernetes-baseline-2e463666}
+baseline=${WAFL_TEST_BASELINE_IMAGE:-wafl:kubernetes-baseline-b1478263}
 export WAFL_TEST_BASELINE_IMAGE="$baseline"
 export WAFL_TEST_CLUSTER="$cluster"
 export WAFL_TEST_TCP_PORT="${WAFL_TEST_TCP_PORT:-21000}"
@@ -29,9 +29,11 @@ if [ -z "${WAFL_TEST_KUBECONFIG:-}" ]; then
   docker build -t "$image" "$stage"
   "$target/debug/wafl-kube" bootstrap dev --name "$cluster" --image "$image" --load --port "${WAFL_TEST_PORT:-18080}" --control-port "${WAFL_TEST_CONTROL_PORT:-18082}" --tcp-port "$WAFL_TEST_TCP_PORT"
   # A custom WAFL_TEST_BASELINE_IMAGE must already exist in the Docker daemon.
-  if [ "$baseline" = wafl:kubernetes-baseline-2e463666 ]; then
-    # Published predecessor 2e4636662980411a9d229bff32f5b8ed9d3cffdb.
-    reference=ghcr.io/lesomnus/wafl@sha256:0b357c3ddeb927b5e3d587d6d5bd1a4d5f97e373ff71166f17f3fcdf2a4bedd2
+  if [ "$baseline" = wafl:kubernetes-baseline-b1478263 ]; then
+    # Published previous release b1478263d9d40cb52f7ac1d57510682a3f50ed76.
+    # Upgrades are supported from the previous release only: older nodes read
+    # traffic from ConfigMaps, which are no longer written.
+    reference=ghcr.io/lesomnus/wafl@sha256:5953230f48e05bf205ac95f7402b3291b06931d0d7743cd88bdf4ceb7bc0d4d5
     docker pull "$reference"
     docker tag "$reference" "$baseline"
   fi

@@ -16,6 +16,9 @@ service TrafficService {
   rpc Get(TrafficGetRequest) returns (Traffic);
   // List reads Traffics a page at a time.
   rpc List(TrafficListRequest) returns (TrafficListResponse);
+  // Deprecated: kept for one release so that proxies released before the
+  // leader read their statistics can finish their gates. Only a report of a
+  // closed gate without active streams is stored, as its closure.
   rpc Report(TrafficReportRequest) returns (Traffic);
   // Operator recovery only, after this observer and every connection it owned
   // have stopped. A heartbeat timeout alone is never sufficient evidence.
@@ -28,13 +31,8 @@ message TrafficAddRequest {
   AppRef app = 8;
   PlacementRef placement = 9;
   string session = 10 [features.field_presence = IMPLICIT];
-  uint64 sequence = 11 [features.field_presence = IMPLICIT];
-  uint32 active = 12 [features.field_presence = IMPLICIT];
-  uint64 started = 16 [features.field_presence = IMPLICIT];
-  uint64 busy_ms = 17 [features.field_presence = IMPLICIT];
   bool closed = 18 [features.field_presence = IMPLICIT];
   bool draining = 19 [features.field_presence = IMPLICIT];
-  uint64 date_seen = 20 [features.field_presence = IMPLICIT];
   uint64 revision = 21 [features.field_presence = IMPLICIT];
   bool activation = 22 [features.field_presence = IMPLICIT];
   string proxy_pod = 23 [features.field_presence = IMPLICIT];
@@ -58,13 +56,8 @@ message TrafficSelect {
   AppSelect app = 8;
   PlacementSelect placement = 9;
   bool session = 10;
-  bool sequence = 11;
-  bool active = 12;
-  bool started = 16;
-  bool busy_ms = 17;
   bool closed = 18;
   bool draining = 19;
-  bool date_seen = 20;
   bool revision = 21;
   bool activation = 22;
   bool proxy_pod = 23;

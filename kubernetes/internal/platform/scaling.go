@@ -46,16 +46,16 @@ func (c *Controller) scale(ctx context.Context, a *unstructured.Unstructured, d 
 	// A new leader has no scrape history and its first samples start from
 	// stored or baseline counters, so it only scales up for a while.
 	hold := now-c.leading < statsFresh
-	desired, next := evaluate(s, state, c.stats.observations(trafficValues(records), now), current, now, hold)
+	desired, next := evaluate(s, state, c.stats.observations(records, now), current, now, hold)
 	if desired < current {
 		// A waiting observer is persisted just before Wake raises replicas, but
 		// the two arrive through separate watches. Scaling down on a cache that
 		// has the new replicas and not yet the observer would undo the wake.
-		values, e := c.Traffic.all(ctx, string(a.GetUID()))
+		records, e := c.Traffic.all(ctx, string(a.GetUID()))
 		if e != nil {
 			return e
 		}
-		desired, next = evaluate(s, state, c.stats.observations(values, now), current, now, hold)
+		desired, next = evaluate(s, state, c.stats.observations(records, now), current, now, hold)
 	}
 	state = next
 	if c.samples == nil {
@@ -82,16 +82,16 @@ func (c *Controller) scale(ctx context.Context, a *unstructured.Unstructured, d 
 
 // evaluate never scales down while hold is set or an open observation is
 // older than statsFresh.
-func evaluate(s *wf.Scaling, state scaleState, observations []*wf.Traffic, current int32, now int64, hold bool) (int32, scaleState) {
+func evaluate(s *wf.Scaling, state scaleState, observations []gateLoad, current int32, now int64, hold bool) (int32, scaleState) {
 	active := uint64(0)
 	busy := uint64(0)
 	started := uint64(0)
 	fresh := !hold
 	for _, o := range observations {
-		active += uint64(o.Active)
-		busy += o.BusyMs
-		started += o.Started
-		if !o.Closed && (now-int64(o.DateSeen) > statsFresh || int64(o.DateSeen) > now) {
+		active += uint64(o.active)
+		busy += o.busyMs
+		started += o.started
+		if !o.closed && (now-o.seen > statsFresh || o.seen > now) {
 			fresh = false
 		}
 	}

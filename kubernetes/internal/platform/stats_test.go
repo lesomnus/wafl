@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect"
 	wf "github.com/lesomnus/wafl/kubernetes/gen/wafl"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
@@ -32,6 +31,7 @@ type fakeProxy struct {
 	session   string
 	observers []gateSample
 	waiting   map[string]uint32
+	version   int
 	fail      bool
 	hits      int
 	server    *httptest.Server
@@ -54,9 +54,17 @@ func newFakeProxy(t *testing.T, name string, uid types.UID, ready bool) *fakePro
 		}
 		observers := []map[string]any{}
 		for _, g := range f.observers {
-			observers = append(observers, map[string]any{"id": g.ID, "placement": map[string]any{"id": "x"}, "tenant": "demo", "app": map[string]any{"id": "x"}, "active": g.Active, "started": strconv.FormatUint(g.Started, 10), "busyMs": strconv.FormatUint(g.BusyMs, 10), "closed": g.Closed})
+			o := map[string]any{"id": g.ID, "tenant": "demo", "app": map[string]any{"id": g.App.ID}, "active": g.Active, "started": strconv.FormatUint(g.Started, 10), "busyMs": strconv.FormatUint(g.BusyMs, 10), "closed": g.Closed}
+			if g.Placement != nil {
+				o["placement"] = map[string]any{"id": g.Placement.ID}
+			}
+			observers = append(observers, o)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"session": f.session, "observers": observers, "apps": apps})
+		answer := map[string]any{"session": f.session, "observers": observers, "apps": apps}
+		if f.version > 0 {
+			answer["version"] = f.version
+		}
+		_ = json.NewEncoder(w).Encode(answer)
 	}))
 	t.Cleanup(f.server.Close)
 	host, port, _ := net.SplitHostPort(f.server.Listener.Addr().String())
@@ -72,6 +80,11 @@ func (f *fakeProxy) set(session string, observers ...gateSample) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.session, f.observers = session, observers
+}
+func (f *fakeProxy) listsAll() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.version = statsListsAll
 }
 func (f *fakeProxy) failing(fail bool) {
 	f.mu.Lock()
@@ -116,8 +129,9 @@ func pullFixture(t *testing.T, replicas int32, scaling map[string]any, proxies .
 }
 
 // observe registers an observer of the App as Add stores it. A nil proxy
-// registers it without an owner, as an older proxy does.
-func (h *pullHarness) observe(t *testing.T, name string, proxy *fakeProxy, created time.Time, activation bool, status *wf.Traffic) []byte {
+// stores it without an owner, as a controller released before owners were
+// required did.
+func (h *pullHarness) observe(t *testing.T, name string, proxy *fakeProxy, created time.Time, activation bool) []byte {
 	t.Helper()
 	uid := string(h.app.GetUID())
 	v := &wf.Traffic{Id: ID(13, name), Session: "gateway", Tenant: &wf.Tenant{Id: ID(1, "demo")}, App: &wf.App{Id: ID(10, uid)}, Activation: activation}
@@ -125,22 +139,16 @@ func (h *pullHarness) observe(t *testing.T, name string, proxy *fakeProxy, creat
 	if proxy != nil {
 		owners = []meta.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: proxy.pod.Name, UID: proxy.pod.UID, BlockOwnerDeletion: Ptr(false)}}
 	}
-	var cm *core.ConfigMap
-	if activation {
-		cm = waitingRecord(h.c.Namespace, "demo", h.app.GetName(), uid, v, owners)
-	} else {
+	var pod *core.Pod
+	appName := h.app.GetName()
+	if !activation {
 		v.Placement = &wf.Placement{Id: ID(11, name)}
-		cm = legacyRecord(h.c.Namespace, v, map[string]string{Managed: "true", Kind: "traffic", PodUID: "execution-" + name, AppUID: uid}, map[string]string{"namespace": "demo", "pod": "execution-" + name}, owners)
+		pod = &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "execution-" + name, Namespace: "demo", UID: types.UID("execution-" + name)}}
+		appName = ""
 	}
-	o := observerObject(cm, v)
+	o := newObserver(h.c.Namespace, v, "demo", appName, uid, pod, owners)
 	o.SetCreationTimestamp(meta.NewTime(created))
-	if status != nil {
-		_ = unstructured.SetNestedField(o.Object, observerStatus(status), "status")
-	}
 	ctx := context.Background()
-	if _, e := h.kube.CoreV1().ConfigMaps(h.c.Namespace).Create(ctx, cm, meta.CreateOptions{}); e != nil {
-		t.Fatal(e)
-	}
 	if _, e := h.dynamic.Resource(Observers).Namespace(h.c.Namespace).Create(ctx, o, meta.CreateOptions{}); e != nil {
 		t.Fatal(e)
 	}
@@ -188,25 +196,24 @@ func writes(fakes ...*ktesting.Fake) []ktesting.Action {
 
 var proxyUID = types.UID("33333333-3333-4333-8333-333333333333")
 
-// With an owned open observer, scraping, scaling and the proxy's Report make
-// no API write while nothing changes.
+// With an owned open observer, scraping, scaling and an older proxy's Report
+// make no API write while nothing changes.
 func TestPulledCountersSteadyStateMakesNoWrites(t *testing.T) {
 	ctx := context.Background()
 	proxy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
 	h := pullFixture(t, 1, map[string]any{"min": int64(0), "max": int64(3), "target": int64(1), "idleMs": int64(60000)}, proxy)
-	id := h.observe(t, "steady", proxy, time.Now().Add(-time.Minute), false, nil)
-	// Report checks the execution Pod; a ready one is no transition.
-	execution := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "execution-steady", Namespace: "demo", UID: "execution-steady", Annotations: map[string]string{Endpoint: "127.0.0.1:20000"}}, Status: core.PodStatus{Phase: core.PodRunning, Conditions: []core.PodCondition{{Type: core.PodReady, Status: core.ConditionTrue}}}}
-	if e := h.kube.Tracker().Add(execution); e != nil {
-		t.Fatal(e)
-	}
+	id := h.observe(t, "steady", proxy, time.Now().Add(-time.Minute), false)
 	h.kube.ClearActions()
 	h.dynamic.ClearActions()
 	for n := uint64(1); n <= 4; n++ {
 		proxy.set("first", gateSample{ID: B64(id), Active: 1, Started: 1, BusyMs: 1000 * n})
 		h.c.scrape(ctx)
+		requests := len(h.kube.Actions()) + len(h.dynamic.Actions())
 		if _, e := h.c.Traffic.Report(ctx, report(id, n, 1, 1, 1000*n, false)); e != nil {
 			t.Fatal(e)
+		}
+		if len(h.kube.Actions())+len(h.dynamic.Actions()) != requests {
+			t.Fatal("Report of an open gate made API requests")
 		}
 		if r := h.evaluate(t); r != 1 {
 			t.Fatalf("one active stream at target 1 scaled to %d", r)
@@ -215,30 +222,21 @@ func TestPulledCountersSteadyStateMakesNoWrites(t *testing.T) {
 	if w := writes(&h.kube.Fake, &h.dynamic.Fake); len(w) != 0 {
 		t.Fatalf("steady owned observer made API writes: %v", w)
 	}
-	got, e := h.c.Traffic.Get(ctx, connect.NewRequest(&wf.TrafficGetRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: id}}}))
-	if e != nil || got.Msg.BusyMs != 0 || got.Msg.Closed {
-		t.Fatal("stored counters of an owned observer", got, e)
-	}
 }
 
-// Observers without an owner are evaluated from the counters Report stores.
-func TestUnownedObserverScalesFromStoredCounters(t *testing.T) {
-	ctx := context.Background()
-	h := pullFixture(t, 1, map[string]any{"min": int64(1), "max": int64(3), "target": int64(1)})
-	id := h.observe(t, "unowned", nil, time.Now(), false, nil)
-	if _, e := h.c.Traffic.Report(ctx, report(id, 1, 3, 3, 100, false)); e != nil {
-		t.Fatal(e)
-	}
-	o, _ := h.dynamic.Resource(Observers).Namespace(h.c.Namespace).Get(ctx, trafficName(id), meta.GetOptions{})
-	if active, _, _ := unstructured.NestedInt64(o.Object, "status", "active"); active != 3 {
-		t.Fatal("Report did not store the counters of an unowned observer", o.Object["status"])
-	}
-	eventually(t, "status not cached", func() bool {
-		items, _ := h.c.cache.traffic(labels.Set{Kind: "traffic"})
-		return len(items) == 1 && items[0].value.Active == 3
-	})
+// Nothing reports an open observer without an owner, which a controller
+// released before owners were required may have stored: it holds scale-down
+// of its App until it is closed, and an activation one counts one request.
+func TestUnownedObserverHoldsScaleDown(t *testing.T) {
+	h := pullFixture(t, 2, map[string]any{"min": int64(1), "max": int64(3), "target": int64(1), "downMs": int64(1)})
+	h.observe(t, "unowned", nil, time.Now().Add(-time.Hour), false)
 	if r := h.evaluate(t); r != 2 {
-		t.Fatalf("three stored active streams scaled to %d", r)
+		t.Fatalf("an unowned open observer did not hold scale-down: %d", r)
+	}
+	items, _ := h.c.cache.traffic(labels.Set{Kind: "traffic"})
+	waiting := &trafficRecord{value: &wf.Traffic{Id: ID(13, "waiting"), Activation: true}}
+	if o := h.c.stats.observations(append(items, waiting), time.Now().UnixMilli()); o[0].active != 0 || o[1].active != 1 || o[0].closed || o[1].seen != 0 {
+		t.Fatalf("unowned observations: %+v", o)
 	}
 }
 
@@ -249,8 +247,8 @@ func TestScrapeFailureHoldsScaleDownOnly(t *testing.T) {
 	healthy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
 	broken := newFakeProxy(t, "wafl-proxy-1", "44444444-4444-4444-8444-444444444444", true)
 	h := pullFixture(t, 2, map[string]any{"min": int64(1), "max": int64(4), "target": int64(1), "downMs": int64(1)}, healthy, broken)
-	idle := h.observe(t, "idle", healthy, time.Now().Add(-time.Minute), false, nil)
-	held := h.observe(t, "held", broken, time.Now().Add(-time.Minute), false, nil)
+	idle := h.observe(t, "idle", healthy, time.Now().Add(-time.Minute), false)
+	held := h.observe(t, "held", broken, time.Now().Add(-time.Minute), false)
 	healthy.set("first", gateSample{ID: B64(idle)})
 	broken.set("first", gateSample{ID: B64(held)})
 	broken.failing(true)
@@ -287,7 +285,7 @@ func TestLeaderStartHoldsScaleDown(t *testing.T) {
 	ctx := context.Background()
 	proxy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
 	h := pullFixture(t, 2, map[string]any{"min": int64(1), "max": int64(4), "target": int64(1), "downMs": int64(1)}, proxy)
-	id := h.observe(t, "gate", proxy, time.Now().Add(-time.Minute), false, nil)
+	id := h.observe(t, "gate", proxy, time.Now().Add(-time.Minute), false)
 	proxy.set("first", gateSample{ID: B64(id)})
 	h.c.leading = time.Now().UnixMilli()
 	h.c.scrape(ctx)
@@ -314,7 +312,7 @@ func TestSessionChangeNeitherSubtractsNorSpikes(t *testing.T) {
 	s := &scraper{targets: map[types.UID]*proxyTarget{}, totals: map[string]*gateTotal{}}
 	a, b := B64(ID(13, "a")), B64(ID(13, "b"))
 	t0 := time.Now().UnixMilli()
-	values := []*wf.Traffic{{Id: ID(13, "a"), ProxyPodUid: string(proxyUID)}, {Id: ID(13, "b"), ProxyPodUid: string(proxyUID)}}
+	values := []*trafficRecord{owned("a", proxyUID), owned("b", proxyUID)}
 	target := &proxyTarget{}
 	s.targets[proxyUID] = target
 	steps := []struct {
@@ -336,7 +334,7 @@ func TestSessionChangeNeitherSubtractsNorSpikes(t *testing.T) {
 		s.apply(target, &proxyStats{Session: step.session, Observers: step.gates}, at)
 		sum := uint64(0)
 		for _, o := range s.observations(values, at) {
-			sum += o.BusyMs
+			sum += o.busyMs
 		}
 		if sum < last || sum-last > step.bound {
 			t.Fatalf("step %d: busy %d after %d (bound %d)", n, sum, last, step.bound)
@@ -344,18 +342,24 @@ func TestSessionChangeNeitherSubtractsNorSpikes(t *testing.T) {
 		last = sum
 	}
 	// Between scrapes, busy time follows the reported concurrency.
-	if o := s.observations(values[:1], t0+4500); o[0].BusyMs != 5000 {
-		t.Fatalf("busy between scrapes: %d", o[0].BusyMs)
+	if o := s.observations(values[:1], t0+4500); o[0].busyMs != 5000 {
+		t.Fatalf("busy between scrapes: %d", o[0].busyMs)
 	}
 	// An answer lower than that estimate never moves the value back.
 	s.apply(target, &proxyStats{Session: "two", Observers: []gateSample{{ID: a, BusyMs: 702_100}}}, t0+5000)
-	if o := s.observations(values[:1], t0+5000); o[0].BusyMs != 5000 || o[0].Active != 0 {
-		t.Fatalf("busy moved back: %d", o[0].BusyMs)
+	if o := s.observations(values[:1], t0+5000); o[0].busyMs != 5000 || o[0].active != 0 {
+		t.Fatalf("busy moved back: %d", o[0].busyMs)
 	}
 }
 
-// The same counters stored by Report and pulled from the owner produce the
-// same decisions: target, upMs, downMs and idleMs keep their meaning.
+// owned is an open observer of a proxy Pod, as scaling reads it.
+func owned(name string, owner types.UID) *trafficRecord {
+	return &trafficRecord{value: &wf.Traffic{Id: ID(13, name), ProxyPodUid: string(owner)}}
+}
+
+// Counters pulled from the owner produce the decisions the same counters
+// produced when Report stored them: target, upMs, downMs and idleMs keep
+// their meaning.
 func TestPulledAndStoredCountersScaleAlike(t *testing.T) {
 	spec := &wf.Scaling{Min: 0, Max: 4, Target: 2, UpMs: 2000, DownMs: 3000, IdleMs: 4000}
 	s := &scraper{targets: map[types.UID]*proxyTarget{proxyUID: {}}, totals: map[string]*gateTotal{}}
@@ -373,8 +377,8 @@ func TestPulledAndStoredCountersScaleAlike(t *testing.T) {
 			started++
 		}
 		s.apply(s.targets[proxyUID], &proxyStats{Session: "one", Observers: []gateSample{{ID: B64(id), Active: a, Started: started, BusyMs: busy}}}, now)
-		fromStore := []*wf.Traffic{{Id: id, Active: a, Started: started, BusyMs: busy, DateSeen: uint64(now)}}
-		fromProxy := s.observations([]*wf.Traffic{{Id: id, ProxyPodUid: string(proxyUID)}}, now)
+		fromStore := []gateLoad{{active: a, started: started, busyMs: busy, seen: now}}
+		fromProxy := s.observations([]*trafficRecord{owned("gate", proxyUID)}, now)
 		var d1, d2 int32
 		d1, stored = evaluate(spec, stored, fromStore, storedReplicas, now, false)
 		d2, pulled = evaluate(spec, pulled, fromProxy, pulledReplicas, now, false)
@@ -404,18 +408,18 @@ func TestForgottenObserverIsClosed(t *testing.T) {
 	proxy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
 	h := pullFixture(t, 1, map[string]any{"min": int64(1), "max": int64(2), "target": int64(1)}, proxy)
 	old := time.Now().Add(-time.Minute)
-	forgottenID := h.observe(t, "forgotten", proxy, old, false, nil)
-	listed := h.observe(t, "listed", proxy, old, false, nil)
-	young := h.observe(t, "young", proxy, time.Now(), false, nil)
-	waiting := h.observe(t, "waiting", proxy, old, true, nil)
-	unowned := h.observe(t, "unowned", nil, old, false, nil)
+	forgottenID := h.observe(t, "forgotten", proxy, old, false)
+	listed := h.observe(t, "listed", proxy, old, false)
+	young := h.observe(t, "young", proxy, time.Now(), false)
+	waiting := h.observe(t, "waiting", proxy, old, true)
+	unowned := h.observe(t, "unowned", nil, old, false)
 	proxy.set("first", gateSample{ID: B64(listed), Active: 1, Started: 1})
 	closed := func(id []byte) bool {
 		r, e := h.c.Traffic.get(ctx, id)
 		if e != nil {
 			t.Fatal(e)
 		}
-		return final(r.value)
+		return r.final()
 	}
 	h.c.scrape(ctx)
 	h.c.scrape(ctx)
@@ -431,8 +435,8 @@ func TestForgottenObserverIsClosed(t *testing.T) {
 	proxy.failing(false)
 	proxy.set("second", gateSample{ID: B64(listed), Active: 1, Started: 1})
 	h.c.scrape(ctx)
-	if !closed(forgottenID) || !oldDrained(t, h.kube, "execution-forgotten") {
-		t.Fatal("forgotten observer was not closed for every reader")
+	if !closed(forgottenID) {
+		t.Fatal("forgotten observer was not closed")
 	}
 	for name, id := range map[string][]byte{"listed": listed, "young": young, "waiting": waiting, "unowned": unowned} {
 		if closed(id) {
@@ -465,7 +469,7 @@ func TestScrapeTargets(t *testing.T) {
 	draining := newFakeProxy(t, "wafl-proxy-1", "44444444-4444-4444-8444-444444444444", false)
 	idle := newFakeProxy(t, "wafl-proxy-2", "55555555-5555-4555-8555-555555555555", false)
 	h := pullFixture(t, 1, map[string]any{"min": int64(1), "max": int64(2), "target": int64(1)}, ready, draining, idle)
-	h.observe(t, "gate", draining, time.Now(), false, nil)
+	h.observe(t, "gate", draining, time.Now(), false)
 	ready.mu.Lock()
 	ready.waiting = map[string]uint32{B64(ID(10, string(h.app.GetUID()))): 2}
 	ready.mu.Unlock()
@@ -495,31 +499,31 @@ func TestWaitingObserversTakeQueuedRequests(t *testing.T) {
 		proxyUID: {success: now, waiting: map[string]uint32{B64(app): 5, B64(second): 2}},
 		other:    {},
 	}, totals: map[string]*gateTotal{}}
-	waiting := func(name string, owner types.UID, app []byte) *wf.Traffic {
-		return &wf.Traffic{Id: ID(13, name), App: &wf.App{Id: app}, Activation: true, Active: 1, Started: 1, ProxyPodUid: string(owner)}
+	waiting := func(name string, owner types.UID, app []byte) *trafficRecord {
+		return &trafficRecord{value: &wf.Traffic{Id: ID(13, name), App: &wf.App{Id: app}, Activation: true, ProxyPodUid: string(owner)}}
 	}
-	active := func(values ...*wf.Traffic) []uint32 {
+	active := func(values ...*trafficRecord) []uint32 {
 		out := []uint32{}
 		for _, o := range s.observations(values, now) {
-			out = append(out, o.Active)
+			out = append(out, o.active)
 		}
 		return out
 	}
 	closed := waiting("closed", proxyUID, app)
-	closed.Active, closed.Closed = 0, true
+	closed.value.Closed = true
 	cases := []struct {
 		name   string
-		values []*wf.Traffic
+		values []*trafficRecord
 		want   []uint32
 	}{
-		{"one per App", []*wf.Traffic{waiting("a", proxyUID, app)}, []uint32{5}},
-		{"per App", []*wf.Traffic{waiting("a", proxyUID, app), waiting("b", proxyUID, second)}, []uint32{5, 2}},
-		{"one per request", []*wf.Traffic{waiting("a", proxyUID, second), waiting("b", proxyUID, second)}, []uint32{1, 1}},
-		{"split", []*wf.Traffic{waiting("a", proxyUID, app), waiting("b", proxyUID, app), closed}, []uint32{4, 1, 0}},
-		{"more observers than reported", []*wf.Traffic{waiting("a", proxyUID, second), waiting("b", proxyUID, second), waiting("c", proxyUID, second)}, []uint32{1, 1, 1}},
-		{"not scraped", []*wf.Traffic{waiting("a", other, app)}, []uint32{1}},
-		{"unknown owner", []*wf.Traffic{waiting("a", "66666666-6666-4666-8666-666666666666", app)}, []uint32{1}},
-		{"without owner", []*wf.Traffic{waiting("a", "", app)}, []uint32{1}},
+		{"one per App", []*trafficRecord{waiting("a", proxyUID, app)}, []uint32{5}},
+		{"per App", []*trafficRecord{waiting("a", proxyUID, app), waiting("b", proxyUID, second)}, []uint32{5, 2}},
+		{"one per request", []*trafficRecord{waiting("a", proxyUID, second), waiting("b", proxyUID, second)}, []uint32{1, 1}},
+		{"split", []*trafficRecord{waiting("a", proxyUID, app), waiting("b", proxyUID, app), closed}, []uint32{4, 1, 0}},
+		{"more observers than reported", []*trafficRecord{waiting("a", proxyUID, second), waiting("b", proxyUID, second), waiting("c", proxyUID, second)}, []uint32{1, 1, 1}},
+		{"not scraped", []*trafficRecord{waiting("a", other, app)}, []uint32{1}},
+		{"unknown owner", []*trafficRecord{waiting("a", "66666666-6666-4666-8666-666666666666", app)}, []uint32{1}},
+		{"without owner", []*trafficRecord{waiting("a", "", app)}, []uint32{1}},
 	}
 	for _, c := range cases {
 		if got := active(c.values...); !slices.Equal(got, c.want) {
@@ -538,7 +542,7 @@ func TestQueuedRequestsScaleUp(t *testing.T) {
 	ctx := context.Background()
 	proxy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
 	h := pullFixture(t, 1, map[string]any{"min": int64(0), "max": int64(4), "target": int64(1)}, proxy)
-	h.observe(t, "waiting", proxy, time.Now(), true, nil)
+	h.observe(t, "waiting", proxy, time.Now(), true)
 	h.c.scrape(ctx)
 	if r := h.evaluate(t); r != 1 {
 		t.Fatalf("one waiting request scaled to %d", r)
@@ -561,8 +565,8 @@ func TestWaitingObserverClosureIsNotLoad(t *testing.T) {
 	ctx := context.Background()
 	proxy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
 	h := pullFixture(t, 1, map[string]any{"min": int64(0), "max": int64(2), "target": int64(2), "upMs": int64(500), "downMs": int64(1000), "idleMs": int64(3000)}, proxy)
-	waiting := h.observe(t, "waiting", proxy, time.Now().Add(-5*time.Second), true, nil)
-	gate := h.observe(t, "gate", proxy, time.Now(), false, nil)
+	waiting := h.observe(t, "waiting", proxy, time.Now().Add(-5*time.Second), true)
+	gate := h.observe(t, "gate", proxy, time.Now(), false)
 	proxy.set("first")
 	h.c.scrape(ctx)
 	proxy.set("first", gateSample{ID: B64(gate), Active: 1, Started: 1})
@@ -570,21 +574,175 @@ func TestWaitingObserverClosureIsNotLoad(t *testing.T) {
 	if r := h.evaluate(t); r != 1 {
 		t.Fatalf("one connection scaled to %d", r)
 	}
-	if _, e := h.c.Traffic.Report(ctx, report(waiting, 10, 0, 1, 5000, true)); e != nil {
-		t.Fatal(e)
-	}
+	// The proxy lists the waiting gate closed, with the whole wait as its
+	// busy time.
+	proxy.listsAll()
+	proxy.set("first", gateSample{ID: B64(gate), Active: 1, Started: 1, BusyMs: 1000}, gateSample{ID: B64(waiting), Started: 1, BusyMs: 5000, Closed: true})
+	h.c.scrape(ctx)
 	eventually(t, "closure not cached", func() bool {
 		items, _ := h.c.cache.traffic(labels.Set{Kind: "traffic"})
 		for _, r := range items {
-			if r.value.Activation && final(r.value) {
+			if r.value.Activation && r.final() {
 				return true
 			}
 		}
 		return false
 	})
-	proxy.set("first", gateSample{ID: B64(gate), Active: 1, Started: 1, BusyMs: 1000})
 	h.c.scrape(ctx)
 	if r := h.evaluate(t); r != 1 {
 		t.Fatalf("the closed wait scaled one connection to %d", r)
+	}
+}
+
+func sample(id []byte, active uint32, closed bool) gateSample {
+	g := gateSample{ID: B64(id), Active: active, Started: 1, Closed: closed}
+	g.Placement = &struct {
+		ID string `json:"id"`
+	}{ID: "x"}
+	return g
+}
+func (h *pullHarness) final(t *testing.T, id []byte) bool {
+	t.Helper()
+	r, e := h.c.Traffic.get(context.Background(), id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return r.final()
+}
+
+// The leader records closure when the owner lists the gate closed with no
+// active stream: one status write, and none while the gate is open or still
+// serves a stream after it stopped admitting. The first answer suffices, so a
+// leader without history, after a leader change, closes it as well.
+func TestProxyListingClosesObserver(t *testing.T) {
+	ctx := context.Background()
+	proxy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
+	h := pullFixture(t, 1, map[string]any{"min": int64(1), "max": int64(2), "target": int64(1)}, proxy)
+	id := h.observe(t, "gate", proxy, time.Now(), false)
+	h.dynamic.ClearActions()
+	for _, g := range []gateSample{sample(id, 1, false), sample(id, 1, true)} {
+		proxy.set("first", g)
+		h.c.scrape(ctx)
+		if h.final(t, id) || observerWrites(h.dynamic) != 0 {
+			t.Fatalf("closed by %+v", g)
+		}
+	}
+	// A new leader has no history of this proxy.
+	h.c.stats = scraper{}
+	proxy.set("first", sample(id, 0, true))
+	h.c.scrape(ctx)
+	if !h.final(t, id) || observerWrites(h.dynamic) != 1 {
+		t.Fatal("a gate listed closed without streams was not closed once", h.dynamic.Actions())
+	}
+	if done, e := h.c.Traffic.drained(ctx, "execution-gate"); e != nil || !done {
+		t.Fatal("closed observer held the execution", e)
+	}
+	eventually(t, "closure not cached", func() bool {
+		items, _ := h.c.cache.traffic(labels.Set{Kind: "traffic"})
+		return len(items) == 1 && items[0].final()
+	})
+	h.c.scrape(ctx)
+	if observerWrites(h.dynamic) != 1 {
+		t.Fatal("a recorded closure was written again")
+	}
+}
+
+// A proxy that lists every gate it registered also lists activation gates, so
+// those close like placement gates: from the listing, or once missing from
+// three answers in a row, as after a restart. An older proxy never lists them,
+// and its activation observers are left to its Report.
+func TestActivationObserverClosesFromListing(t *testing.T) {
+	ctx := context.Background()
+	current := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
+	older := newFakeProxy(t, "wafl-proxy-1", "44444444-4444-4444-8444-444444444444", true)
+	h := pullFixture(t, 1, map[string]any{"min": int64(1), "max": int64(2), "target": int64(1)}, current, older)
+	old := time.Now().Add(-time.Minute)
+	listed := h.observe(t, "listed", current, old, true)
+	restarted := h.observe(t, "restarted", current, old, true)
+	young := h.observe(t, "young", current, time.Now(), true)
+	unlisted := h.observe(t, "unlisted", older, old, true)
+	current.listsAll()
+	open := gateSample{ID: B64(listed), Active: 1, Started: 1}
+	current.set("first", open, gateSample{ID: B64(restarted), Active: 1, Started: 1})
+	for range 3 {
+		h.c.scrape(ctx)
+	}
+	for _, id := range [][]byte{listed, restarted, young, unlisted} {
+		if h.final(t, id) {
+			t.Fatal("an open activation observer was closed")
+		}
+	}
+	// The proxy restarted: the new process has neither gate.
+	current.set("second", open)
+	for range 3 {
+		h.c.scrape(ctx)
+	}
+	if !h.final(t, restarted) || h.final(t, young) || h.final(t, unlisted) || h.final(t, listed) {
+		t.Fatal("restart: only the old activation gate closes")
+	}
+	open.Active, open.Closed = 0, true
+	current.set("second", open)
+	h.c.scrape(ctx)
+	if !h.final(t, listed) {
+		t.Fatal("an activation gate listed closed stayed open")
+	}
+	for range 3 {
+		h.c.scrape(ctx)
+	}
+	if h.final(t, unlisted) {
+		t.Fatal("an activation observer of an older proxy was closed")
+	}
+}
+
+// The leader exports the load it reads from the proxies; other replicas have
+// none to export.
+func TestMetricsExportPulledLoad(t *testing.T) {
+	ctx := context.Background()
+	proxy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
+	broken := newFakeProxy(t, "wafl-proxy-1", "44444444-4444-4444-8444-444444444444", true)
+	h := pullFixture(t, 1, map[string]any{"min": int64(1), "max": int64(2), "target": int64(1)}, proxy, broken)
+	if _, e := h.dynamic.Resource(Apps).Namespace("demo").Create(ctx, h.app, meta.CreateOptions{}); e != nil {
+		t.Fatal(e)
+	}
+	eventually(t, "App not cached", func() bool { return len(h.c.cache.apps.GetStore().List()) == 1 })
+	scrape := func() string {
+		w := httptest.NewRecorder()
+		h.c.metrics(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		return w.Body.String()
+	}
+	if body := scrape(); body != "" {
+		t.Fatal("metrics before leading", body)
+	}
+	app := B64(ID(10, string(h.app.GetUID())))
+	gate := sample(ID(13, "gate"), 2, false)
+	gate.App.ID = app
+	proxy.set("first", gate)
+	proxy.mu.Lock()
+	proxy.waiting = map[string]uint32{app: 3}
+	proxy.mu.Unlock()
+	broken.failing(true)
+	h.c.scrape(ctx)
+	gate.Started, gate.BusyMs = 4, 1500
+	proxy.set("first", gate)
+	h.c.scrape(ctx)
+	want := `# HELP wafl_app_active Requests and connections the proxies are forwarding to the App.
+# TYPE wafl_app_active gauge
+wafl_app_active{namespace="demo",app="example"} 2
+# HELP wafl_app_waiting Cold-start requests the proxies hold for the App.
+# TYPE wafl_app_waiting gauge
+wafl_app_waiting{namespace="demo",app="example"} 3
+# HELP wafl_app_started_total Requests and connections the proxies started forwarding to the App.
+# TYPE wafl_app_started_total counter
+wafl_app_started_total{namespace="demo",app="example"} 3
+# HELP wafl_app_busy_seconds_total Time integral of wafl_app_active, in seconds.
+# TYPE wafl_app_busy_seconds_total counter
+wafl_app_busy_seconds_total{namespace="demo",app="example"} 1.5
+# HELP wafl_proxy_stats_up Whether the last read of the proxy's statistics succeeded.
+# TYPE wafl_proxy_stats_up gauge
+wafl_proxy_stats_up{pod="wafl-proxy-0"} 1
+wafl_proxy_stats_up{pod="wafl-proxy-1"} 0
+`
+	if body := scrape(); body != want {
+		t.Fatalf("metrics:\n%s", body)
 	}
 }

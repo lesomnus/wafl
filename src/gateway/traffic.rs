@@ -53,6 +53,19 @@ pub(super) enum Join {
     Closed,
 }
 
+/// The lifecycle a Report answer carries. A controller that stores closure
+/// only once every stream has ended omits `active`; an older one stores a
+/// closure with its open streams, which is not final.
+#[derive(serde::Deserialize)]
+struct Reported {
+    #[serde(default)]
+    draining: bool,
+    #[serde(default)]
+    closed: bool,
+    #[serde(default)]
+    active: u32,
+}
+
 static GROUP: AtomicU64 = AtomicU64::new(1);
 pub(super) struct Gate {
     pub group_key: u64,
@@ -241,7 +254,7 @@ impl Gate {
             };
             let request = json!({"ref":{"id":self.id},"sequence":sequence.to_string(),"active":active,"started":started.to_string(),"busyMs":busy.to_string(),"closed":closed});
             match control
-                .rpc::<Traffic>("TrafficService/Report", &self.tenant, &request)
+                .rpc::<Reported>("TrafficService/Report", &self.tenant, &request)
                 .await
             {
                 Ok(value) => {
