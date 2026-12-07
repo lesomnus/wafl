@@ -3,12 +3,15 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"time"
 
+	wf "github.com/lesomnus/wafl/kubernetes/gen/wafl"
 	apps "k8s.io/api/apps/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -23,12 +26,26 @@ func (c *Controller) scale(ctx context.Context, a *unstructured.Unstructured, d 
 		return e
 	}
 	s := spec.Scaling
-	observations, e := c.Traffic.all(ctx, string(a.GetUID()))
+	now := time.Now().UnixMilli()
+	state, sampled := c.samples[a.GetUID()]
+	// Load is a rate over the time since the previous sample. Events reconcile
+	// an App between its periodic evaluations; sampling then would shrink the
+	// window and turn a single report into a spike.
+	if sampled && now-state.Date < 1000 {
+		return nil
+	}
+	records, e := c.cache.configMaps.ConfigMaps(c.Namespace).List(labels.SelectorFromSet(labels.Set{Kind: "traffic", AppUID: string(a.GetUID())}))
 	if e != nil {
 		return e
 	}
-	now := time.Now().UnixMilli()
-	state, sampled := c.samples[a.GetUID()]
+	observations := []*wf.Traffic{}
+	for _, cm := range records {
+		o, e := trafficValue(cm)
+		if e != nil {
+			return fmt.Errorf("invalid traffic record")
+		}
+		observations = append(observations, o)
+	}
 	persisted := d.Annotations[Group+"/scale"]
 	if !sampled {
 		state = scaleState{Date: now, Activity: now, Change: now}

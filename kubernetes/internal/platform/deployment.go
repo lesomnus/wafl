@@ -26,7 +26,7 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 
 // Snapshots are immutable and named by the source UID/resourceVersion, never by
 // a secret-value hash. Old ReplicaSets retain their original secret references.
-func (c *Clients) snapshot(ctx context.Context, a *unstructured.Unstructured, spec *wf.App) ([]core.EnvVar, error) {
+func (c *Controller) snapshot(ctx context.Context, a *unstructured.Unstructured, spec *wf.App) ([]core.EnvVar, error) {
 	env := []core.EnvVar{}
 	seen := map[string]bool{}
 	sources := map[string]*core.Secret{}
@@ -47,7 +47,7 @@ func (c *Clients) snapshot(ctx context.Context, a *unstructured.Unstructured, sp
 		s, known := sources[ref.Name]
 		if !known {
 			var err error
-			s, err = c.Kube.CoreV1().Secrets(a.GetNamespace()).Get(ctx, ref.Name, meta.GetOptions{})
+			s, err = c.cache.secrets.Secrets(a.GetNamespace()).Get(ref.Name)
 			if apierrors.IsNotFound(err) {
 				s = nil
 			} else if err != nil {
@@ -74,14 +74,18 @@ func (c *Clients) snapshot(ctx context.Context, a *unstructured.Unstructured, sp
 		}
 		key := "wafl-secret-" + digest([]string{string(a.GetUID()), string(s.UID), s.ResourceVersion, ref.Key})[:32]
 		secret := &core.Secret{ObjectMeta: meta.ObjectMeta{Name: key, Namespace: a.GetNamespace(), Labels: map[string]string{Managed: "true", AppUID: string(a.GetUID()), Kind: "snapshot"}, OwnerReferences: []meta.OwnerReference{owner(a)}}, Immutable: Ptr(true), Data: map[string][]byte{"value": value}}
-		_, err := c.Kube.CoreV1().Secrets(a.GetNamespace()).Create(ctx, secret, meta.CreateOptions{})
-		if apierrors.IsAlreadyExists(err) {
-			existing, e := c.Kube.CoreV1().Secrets(a.GetNamespace()).Get(ctx, key, meta.GetOptions{})
-			if e != nil || existing.Labels[AppUID] != string(a.GetUID()) || !bytes.Equal(existing.Data["value"], value) || existing.Immutable == nil || !*existing.Immutable {
-				return nil, errors.New("secret snapshot identity conflict")
+		existing, err := c.cache.secrets.Secrets(a.GetNamespace()).Get(key)
+		if apierrors.IsNotFound(err) {
+			api := c.Clients.Kube.CoreV1().Secrets(a.GetNamespace())
+			if existing, err = api.Create(ctx, secret, meta.CreateOptions{}); apierrors.IsAlreadyExists(err) {
+				existing, err = api.Get(ctx, key, meta.GetOptions{})
 			}
-		} else if err != nil {
+		}
+		if err != nil && !apierrors.IsNotFound(err) {
 			return nil, err
+		}
+		if err != nil || existing.Labels[AppUID] != string(a.GetUID()) || !bytes.Equal(existing.Data["value"], value) || existing.Immutable == nil || !*existing.Immutable {
+			return nil, errors.New("secret snapshot identity conflict")
 		}
 		env = append(env, core.EnvVar{Name: name, ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{LocalObjectReference: core.LocalObjectReference{Name: key}, Key: "value"}}})
 	}
@@ -227,7 +231,7 @@ func validatePod(p *core.Pod) (*wf.Manifest, error) {
 	return m, nil
 }
 
-func (c *Clients) reconcileDeployment(ctx context.Context, a *unstructured.Unstructured) (*apps.Deployment, *wf.App, error) {
+func (c *Controller) reconcileDeployment(ctx context.Context, a *unstructured.Unstructured) (*apps.Deployment, *wf.App, error) {
 	spec, err := decodeApp(a)
 	if err != nil {
 		return nil, nil, err
@@ -237,11 +241,15 @@ func (c *Clients) reconcileDeployment(ctx context.Context, a *unstructured.Unstr
 		return nil, spec, err
 	}
 	wanted := deployment(a, spec, env)
-	api := c.Kube.AppsV1().Deployments(a.GetNamespace())
-	existing, err := api.Get(ctx, wanted.Name, meta.GetOptions{})
+	api := c.Clients.Kube.AppsV1().Deployments(a.GetNamespace())
+	existing, err := c.cache.deployments.Deployments(a.GetNamespace()).Get(wanted.Name)
 	if apierrors.IsNotFound(err) {
 		d, e := api.Create(ctx, wanted, meta.CreateOptions{})
-		return d, spec, e
+		if !apierrors.IsAlreadyExists(e) {
+			return d, spec, e
+		}
+		// The cache lags behind the API or the Deployment lacks the managed label.
+		existing, err = api.Get(ctx, wanted.Name, meta.GetOptions{})
 	}
 	if err != nil {
 		return nil, spec, err

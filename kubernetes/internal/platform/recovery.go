@@ -10,6 +10,8 @@ import (
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/util/retry"
 )
 
@@ -20,12 +22,30 @@ func (c *Controller) reap(ctx context.Context) error {
 	if e := c.reapUnscheduled(ctx); e != nil {
 		return e
 	}
-	nodes, e := c.Clients.Kube.CoreV1().Nodes().List(ctx, meta.ListOptions{LabelSelector: Runtime + "=wasmtime"})
+	nodes, e := c.cache.nodes.List(labels.SelectorFromSet(labels.Set{Runtime: "wasmtime"}))
 	if e != nil {
 		return e
 	}
-	for _, node := range nodes.Items {
-		ref := strings.SplitN(node.Annotations[RunnerPod], "/", 2)
+	for _, cached := range nodes {
+		ref := strings.SplitN(cached.Annotations[RunnerPod], "/", 2)
+		if len(ref) != 2 {
+			continue
+		}
+		if ref[0] == c.Namespace {
+			if physical, e := c.cache.system.Pods(ref[0]).Get(ref[1]); e == nil && string(physical.UID) == cached.Annotations[Group+"/runnerUID"] {
+				continue
+			}
+		}
+		// The cache may not have seen a new runner Pod yet. Failing executions
+		// is irreversible, so confirm the loss and handle it from the API.
+		node, e := c.Clients.Kube.CoreV1().Nodes().Get(ctx, cached.Name, meta.GetOptions{})
+		if apierrors.IsNotFound(e) {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		ref = strings.SplitN(node.Annotations[RunnerPod], "/", 2)
 		if len(ref) != 2 {
 			continue
 		}
@@ -39,7 +59,7 @@ func (c *Controller) reap(ctx context.Context) error {
 		}
 		if !node.Spec.Unschedulable {
 			node.Spec.Unschedulable = true
-			if _, e = c.Clients.Kube.CoreV1().Nodes().Update(ctx, &node, meta.UpdateOptions{}); e != nil {
+			if _, e = c.Clients.Kube.CoreV1().Nodes().Update(ctx, node, meta.UpdateOptions{}); e != nil {
 				return e
 			}
 		}
@@ -99,12 +119,12 @@ func (c *Controller) reap(ctx context.Context) error {
 	}
 	// Acknowledged observer records are retained briefly so retries can see the
 	// final response. Never collect an open gate because its heartbeat expired.
-	items, e := c.Clients.Kube.CoreV1().ConfigMaps(c.Namespace).List(ctx, meta.ListOptions{LabelSelector: Kind + "=traffic"})
+	// A stale cache entry is safe here: deletion is fenced by resourceVersion.
+	items, e := c.cache.configMaps.ConfigMaps(c.Namespace).List(labels.SelectorFromSet(labels.Set{Kind: "traffic"}))
 	if e != nil {
 		return e
 	}
-	for i := range items.Items {
-		cm := &items.Items[i]
+	for _, cm := range items {
 		v, e := trafficValue(cm)
 		if e != nil {
 			return e
@@ -119,16 +139,17 @@ func (c *Controller) reap(ctx context.Context) error {
 // A Pod cancelled before scheduling never had a provider or runner execution.
 // Its template finalizer must not leave scale-down/rollback stuck forever.
 func (c *Controller) reapUnscheduled(ctx context.Context) error {
-	pods, err := c.Clients.Kube.CoreV1().Pods("").List(ctx, meta.ListOptions{LabelSelector: Managed + "=true", FieldSelector: "spec.nodeName="})
+	pods, err := c.cache.pods.List(labels.Everything())
 	if err != nil {
 		return err
 	}
-	for _, pod := range pods.Items {
-		if !managed(&pod) || pod.Spec.NodeName != "" || pod.DeletionTimestamp == nil || !slices.Contains(pod.Finalizers, Finalizer) {
+	for _, cached := range pods {
+		if !managed(cached) || cached.Spec.NodeName != "" || cached.DeletionTimestamp == nil || !slices.Contains(cached.Finalizers, Finalizer) {
 			continue
 		}
+		pod := *cached.DeepCopy()
 		pod.Finalizers = slices.DeleteFunc(pod.Finalizers, func(value string) bool { return value == Finalizer })
-		// resourceVersion fences a scheduler binding after the list snapshot.
+		// resourceVersion fences a scheduler binding after the cached snapshot.
 		updated, err := c.Clients.Kube.CoreV1().Pods(pod.Namespace).Update(ctx, &pod, meta.UpdateOptions{})
 		if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
 			continue
@@ -205,33 +226,30 @@ func (c *Controller) collectSnapshots(ctx context.Context) error {
 			}
 		}
 	}
-	pods, e := c.Clients.Kube.CoreV1().Pods("").List(ctx, meta.ListOptions{LabelSelector: Managed + "=true"})
+	pods, e := c.cache.pods.List(labels.Everything())
 	if e != nil {
 		return e
 	}
-	for _, p := range pods.Items {
+	for _, p := range pods {
 		remember(p.Namespace, p.Spec)
 	}
-	sets, e := c.Clients.Kube.AppsV1().ReplicaSets("").List(ctx, meta.ListOptions{LabelSelector: Managed + "=true"})
+	sets, e := c.cache.replicaSets.List(labels.Everything())
 	if e != nil {
 		return e
 	}
-	for _, s := range sets.Items {
+	for _, s := range sets {
 		remember(s.Namespace, s.Spec.Template.Spec)
 	}
-	deployments, e := c.Clients.Kube.AppsV1().Deployments("").List(ctx, meta.ListOptions{LabelSelector: Managed + "=true"})
+	deployments, e := c.cache.deployments.List(labels.Everything())
 	if e != nil {
 		return e
 	}
-	for _, d := range deployments.Items {
+	for _, d := range deployments {
 		remember(d.Namespace, d.Spec.Template.Spec)
 	}
-	apps, e := c.Clients.Dynamic.Resource(Apps).Namespace("").List(ctx, meta.ListOptions{})
-	if e != nil {
-		return e
-	}
-	for _, a := range apps.Items {
-		spec, e := decodeApp(&a)
+	for _, o := range c.cache.apps.GetStore().List() {
+		a := o.(*unstructured.Unstructured)
+		spec, e := decodeApp(a)
 		if e != nil {
 			continue
 		}
@@ -241,11 +259,11 @@ func (c *Controller) collectSnapshots(ctx context.Context) error {
 			}
 		}
 	}
-	secrets, e := c.Clients.Kube.CoreV1().Secrets("").List(ctx, meta.ListOptions{LabelSelector: Kind + "=snapshot"})
+	secrets, e := c.cache.secrets.List(labels.SelectorFromSet(labels.Set{Kind: "snapshot"}))
 	if e != nil {
 		return e
 	}
-	for _, s := range secrets.Items {
+	for _, s := range secrets {
 		if !used[s.Namespace+"/"+s.Name] && time.Since(s.CreationTimestamp.Time) > 10*time.Minute {
 			if e = c.Clients.Kube.CoreV1().Secrets(s.Namespace).Delete(ctx, s.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{ResourceVersion: Ptr(s.ResourceVersion)}}); e != nil && !apierrors.IsNotFound(e) && !apierrors.IsConflict(e) {
 				return e

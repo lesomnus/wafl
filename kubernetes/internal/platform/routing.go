@@ -1,8 +1,10 @@
 package platform
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect"
@@ -10,25 +12,23 @@ import (
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/util/retry"
 )
 
 // Publish complete, secret-free snapshots. An endpoint is only a candidate:
 // Traffic.Add must persist a gate and re-read the Pod before a proxy may dial.
-func (c *Controller) routing(ctx context.Context) (*wf.Routing, error) {
-	apps, err := c.Clients.activeApps(ctx)
-	if err != nil {
-		return nil, err
-	}
-	pods, err := c.Clients.Kube.CoreV1().Pods("").List(ctx, meta.ListOptions{LabelSelector: Managed + "=true"})
-	if err != nil {
-		return nil, err
-	}
-	orderApps(apps.Items)
+func (c *Controller) routing() *wf.Routing {
+	apps := c.activeApps()
+	pods, _ := c.cache.pods.List(labels.Everything())
+	// Keep the API list order so the snapshot does not change between polls.
+	slices.SortFunc(pods, func(a, b *core.Pod) int {
+		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+	})
 	result := &wf.Routing{Version: 1}
 	domains, ports := map[string]bool{}, map[uint32]bool{}
-	for i := range apps.Items {
-		a := &apps.Items[i]
+	for i := range apps {
+		a := &apps[i]
 		spec, err := decodeApp(a)
 		if a.GetDeletionTimestamp() != nil || err != nil || !claimRoutes(spec, domains, ports) {
 			continue
@@ -47,8 +47,7 @@ func (c *Controller) routing(ctx context.Context) (*wf.Routing, error) {
 				name := appName(a)
 				r.Hosts = []string{spec.Domain, name, name + "." + a.GetNamespace(), name + "." + a.GetNamespace() + ".svc", name + "." + a.GetNamespace() + ".svc.cluster.local"}
 			}
-			for j := range pods.Items {
-				p := &pods.Items[j]
+			for _, p := range pods {
 				if r.Suspended || p.Labels[AppUID] != string(a.GetUID()) || !ready(p) {
 					continue
 				}
@@ -63,7 +62,7 @@ func (c *Controller) routing(ctx context.Context) (*wf.Routing, error) {
 			result.Routes = append(result.Routes, r)
 		}
 	}
-	return result, nil
+	return result
 }
 
 func (a *AppAPI) Wake(ctx context.Context, request *connect.Request[wf.AppWakeRequest]) (*connect.Response[wf.App], error) {

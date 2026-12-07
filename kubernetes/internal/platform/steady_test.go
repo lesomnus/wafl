@@ -58,15 +58,16 @@ func TestPingReportsNodeStatusOnlyWhenCapacityChanges(t *testing.T) {
 	}
 }
 
-// The controller ticks every second. A steady App must not update its
-// Deployment on each tick.
+// A scaled App is evaluated every second. A steady App must not update its
+// Deployment on each evaluation.
 func TestSteadyScaleDoesNotWriteDeployment(t *testing.T) {
 	a, _ := fixture()
 	a.Object["spec"].(map[string]any)["scaling"] = map[string]any{"min": 0, "max": 2, "target": 1, "idleMs": 60000}
 	zero := int32(0)
 	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "wafl-example", Namespace: "demo"}, Spec: apps.DeploymentSpec{Replicas: &zero}}
 	kube := fake.NewClientset(d)
-	c := &Controller{Clients: &Clients{Kube: kube}, Traffic: &Traffic{Clients: &Clients{Kube: kube}, Namespace: "wafl"}}
+	c := &Controller{Clients: &Clients{Kube: kube}, Namespace: "wafl"}
+	cached(t, c, true)
 
 	updates := func() int {
 		n := 0
@@ -85,6 +86,7 @@ func TestSteadyScaleDoesNotWriteDeployment(t *testing.T) {
 		if e = c.scale(context.Background(), a, current); e != nil {
 			t.Fatal(e)
 		}
+		age(c)
 	}
 	if n := updates(); n != 1 {
 		t.Fatalf("steady App updated its Deployment %d times, want 1 (seeding the annotation)", n)

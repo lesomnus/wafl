@@ -79,29 +79,6 @@ func Open(kubeconfig, contextName string) (*Clients, error) {
 }
 func Ptr[T any](v T) *T { return &v }
 
-func (c *Clients) activeApps(ctx context.Context) (*unstructured.UnstructuredList, error) {
-	list, e := c.Dynamic.Resource(Apps).Namespace("").List(ctx, meta.ListOptions{})
-	if e != nil {
-		return nil, e
-	}
-	ns, e := c.Kube.CoreV1().Namespaces().List(ctx, meta.ListOptions{})
-	if e != nil {
-		return nil, e
-	}
-	active := map[string]bool{}
-	for _, n := range ns.Items {
-		active[n.Name] = n.DeletionTimestamp == nil
-	}
-	items := list.Items[:0]
-	for _, a := range list.Items {
-		if active[a.GetNamespace()] && a.GetDeletionTimestamp() == nil {
-			items = append(items, a)
-		}
-	}
-	list.Items = items
-	orderApps(list.Items)
-	return list, nil
-}
 func digest(v any) string {
 	b, _ := json.Marshal(v)
 	s := sha256.Sum256(b)
