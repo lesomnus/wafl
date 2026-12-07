@@ -112,6 +112,49 @@ impl Drop for Proxy {
         let _ = self.0.wait();
     }
 }
+async fn stats(client: &reqwest::Client, control: SocketAddr) -> Value {
+    let response = client
+        .get(format!("http://{control}/stats"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    let stats: Value = response.json().await.unwrap();
+    // Identifiers and counters only: no manifests, env or Secrets.
+    let mut keys: Vec<_> = stats.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["apps", "observers", "session"]);
+    for observer in stats["observers"].as_array().unwrap() {
+        let mut keys: Vec<_> = observer.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "active",
+                "app",
+                "busyMs",
+                "closed",
+                "id",
+                "placement",
+                "started",
+                "tenant"
+            ]
+        );
+    }
+    stats
+}
+// The stats observer for a placement must equal the last recorded Report.
+fn reported(s: &Mock, stats: &Value, placement: &[u8]) -> Option<(Value, Value)> {
+    let observer = stats["observers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["placement"]["id"] == STANDARD.encode(placement) && o["closed"] == false)?
+        .clone();
+    let record = s.observations.lock().unwrap()[observer["id"].as_str().unwrap()].clone();
+    Some((observer, record))
+}
 async fn until(mut condition: impl AsyncFnMut() -> bool) {
     for _ in 0..100 {
         if condition().await {
@@ -259,6 +302,7 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
     });
     let listen = free();
     let health = free();
+    let control_listen = free();
     let certificates = tempfile::tempdir().unwrap();
     let certificate = certificates.path().join("cert.pem");
     let key = certificates.path().join("key.pem");
@@ -297,6 +341,8 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
                 &listen.to_string(),
                 "--health",
                 &health.to_string(),
+                "--control",
+                &control_listen.to_string(),
                 "--tls-listen",
                 &tls.to_string(),
                 "--tls-cert",
@@ -385,6 +431,48 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
         before + 1,
         "proxy replayed a failed request"
     );
+    // After requests end, the counters equal what Report last sent.
+    until(async || {
+        let stats = stats(&client, control_listen).await;
+        reported(&s, &stats, &id(11, 3)).is_some_and(|(o, r)| {
+            o["active"] == 0
+                && r["active"] == 0
+                && o["started"] == "2"
+                && ["started", "busyMs", "closed", "active"]
+                    .iter()
+                    .all(|k| o[*k] == r[*k])
+        })
+    })
+    .await;
+    let first_stats = stats(&client, control_listen).await;
+    let session = first_stats["session"].as_str().unwrap().to_owned();
+    assert!(uuid::Uuid::parse_str(&session).is_ok());
+    let (observer, _) = reported(&s, &first_stats, &id(11, 3)).unwrap();
+    assert_eq!(observer["tenant"], "default");
+    assert_eq!(observer["app"]["id"], STANDARD.encode(id(10, 1)));
+    // The statistics are never served on App-facing or health listeners.
+    for host in ["stats.test", "127.0.0.1"] {
+        let response = client
+            .get(format!("{url}/stats"))
+            .header("host", host)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 404);
+        assert!(!response.text().await.unwrap().contains(&session));
+    }
+    let response = client
+        .get(health.replace("/health", "/stats"))
+        .send()
+        .await
+        .unwrap();
+    assert!(!response.text().await.unwrap().contains(&session));
+    let response = client
+        .get(format!("http://{control_listen}/proxy"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
     let mut stream = TcpStream::connect("127.0.0.2:10000").await.unwrap();
     let mut greeting = [0u8; 6];
     tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut greeting))
@@ -462,6 +550,19 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
             .any(|v| v["app"]["id"] == waiting_app && v["active"] == 1 && v["closed"] == false)
     })
     .await;
+    let waiting = stats(&client, control_listen).await;
+    assert_eq!(
+        waiting["apps"],
+        json!([{"tenant": "default", "app": {"id": waiting_app}, "waiting": 1}])
+    );
+    assert!(
+        waiting["observers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|o| o["app"]["id"] != waiting_app),
+        "a waiting request was reported as an observer"
+    );
     cancel_stream.send_reset(h2::Reason::CANCEL);
     drop(cancelled);
     until(async || {
@@ -473,6 +574,7 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
             .all(|v| v["closed"] == true && v["active"] == 0)
     })
     .await;
+    assert_eq!(stats(&client, control_listen).await["apps"], json!([]));
     drop(h2);
     driver.abort();
     let slow_client = reqwest::Client::builder()
@@ -495,6 +597,21 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
             .any(|v| v["placement"]["id"] == STANDARD.encode(id(11, 3)) && v["active"] == 1)
     })
     .await;
+    // During a request, busy time keeps integrating past the last Report.
+    until(async || {
+        let stats = stats(&client, control_listen).await;
+        reported(&s, &stats, &id(11, 3)).is_some_and(|(o, r)| {
+            let busy = |v: &Value| v["busyMs"].as_str().unwrap().parse::<u64>().unwrap();
+            o["active"] == 1
+                && ["started", "closed", "active"]
+                    .iter()
+                    .all(|k| o[*k] == r[*k])
+                && busy(&o) >= busy(&r)
+                && busy(&r) > busy(&observer)
+        })
+    })
+    .await;
+    assert_eq!(stats(&client, control_listen).await["session"], session);
     s.available.store(false, Ordering::SeqCst);
     until(async || {
         client

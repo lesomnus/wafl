@@ -4,9 +4,9 @@ use super::{
 };
 use crate::proto::wafl::{App, Route, RouteTarget, Routing};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -34,6 +34,8 @@ struct Gates {
 }
 pub(super) struct State {
     pub control: Control,
+    /// Identifies this process; statistics restart from zero with a new one.
+    pub session: String,
     cache: RwLock<Cache>,
     gates: Mutex<Gates>,
     pub stopping: AtomicBool,
@@ -51,6 +53,7 @@ impl State {
     pub fn new(control: Control, limit: usize) -> Arc<Self> {
         Arc::new(Self {
             control,
+            session: uuid::Uuid::new_v4().to_string(),
             cache: RwLock::new(Cache::default()),
             gates: Mutex::new(Gates::default()),
             stopping: AtomicBool::new(false),
@@ -209,6 +212,54 @@ impl State {
             })
             .await;
         result.unwrap_or(Err(Failure(504, "App startup deadline exceeded")))
+    }
+    /// Cumulative gate counters served from memory. Only identifiers and
+    /// counters are included; App manifests, env and Secrets never reach a gate.
+    pub fn stats(&self) -> Value {
+        let gates: Vec<_> = self.gates.lock().unwrap().all.values().cloned().collect();
+        let mut observers = BTreeMap::new();
+        let mut waiting = BTreeMap::<(&str, &[u8]), u32>::new();
+        for gate in &gates {
+            let m = gate.measure();
+            match gate.placement {
+                // Report starts only after registration; an unregistered gate
+                // is not yet an observer the controller knows.
+                Some(ref placement) if m.registered => {
+                    observers.insert(
+                        gate.id.as_str(),
+                        json!({
+                            "id": gate.id,
+                            "placement": {"id": STANDARD.encode(placement)},
+                            "tenant": gate.tenant,
+                            "app": {"id": STANDARD.encode(&gate.app)},
+                            "active": m.active,
+                            "started": m.started.to_string(),
+                            "busyMs": m.busy_ms.to_string(),
+                            "closed": m.closed,
+                        }),
+                    );
+                }
+                Some(_) => {}
+                None if !m.closed => {
+                    *waiting
+                        .entry((gate.tenant.as_str(), gate.app.as_slice()))
+                        .or_default() += 1;
+                }
+                None => {}
+            }
+        }
+        json!({
+            "session": self.session,
+            "observers": observers.into_values().collect::<Vec<_>>(),
+            "apps": waiting
+                .into_iter()
+                .map(|((tenant, app), waiting)| json!({
+                    "tenant": tenant,
+                    "app": {"id": STANDARD.encode(app)},
+                    "waiting": waiting,
+                }))
+                .collect::<Vec<_>>(),
+        })
     }
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Release);

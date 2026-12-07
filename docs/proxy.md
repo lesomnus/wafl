@@ -14,11 +14,12 @@ Kubernetes의 `wafl-kube bootstrap install` 또는 `bootstrap dev`는 프록시�
 
 ```sh
 wafl serve proxy --controller http://127.0.0.1:8082 \
-  --listen 0.0.0.0:8080 --health 127.0.0.1:8084
+  --listen 0.0.0.0:8080 --health 127.0.0.1:8084 --control 0.0.0.0:8085
 ```
 
 controller API와 runner의 배정 소켓에 접근할 수 있어야 합니다. 프록시는 Kubernetes API나 kubeconfig를 사용하지 않습니다. 기본 TCP 공개 포트는 10000–10015이며 `--tcp-ip`로 바인딩 주소를 고릅니다. HTTP/gRPC만 필요하면 `--http-only`를 지정합니다.
 
+- `--control`: controller 전용 [통계](#통계) 주소, 기본 `0.0.0.0:8085`. App 트래픽·TLS·readiness·TCP 공개 포트와 다른 포트여야 합니다.
 - `--threads`: HTTP/TCP 서비스 각각의 worker 수, 기본 2.
 - `--capacity`: 대기 중이거나 처리 중인 HTTP 요청·TCP 연결 합계 상한, 기본 1024.
 - `--drain-seconds`: 정상 종료 때 기존 스트림을 기다리는 시간, 기본 30초.
@@ -36,6 +37,57 @@ TLS를 종료하는 기존 ingress 뒤에 배치할 수도 있습니다. 일반 
 `scaling.waiting`은 앱 전체 대기 상한, `scaling.waitMs`는 대기 시간입니다. 프록시 capacity도 별도로 적용됩니다. gRPC deadline과 HTTP/2 stream 취소는 준비 대기에 적용합니다. 일반 TCP의 FIN은 송신 반쪽 종료일 수 있으므로 요청 취소로 간주하지 않습니다. 대기 중 데이터를 모두 메모리에 읽어 두지 않으며, TCP 양방향 전달은 반닫힘을 보존합니다.
 
 HTTP/1 keep-alive와 HTTP/2 연결 풀을 사용합니다. 풀이 다른 실행 세대로 넘어가지 않도록 관측 gate별로 분리합니다. HTTP/gRPC와 TCP 모두 전달을 시작한 데이터를 다른 실행에 재전송하지 않습니다.
+
+## 통계
+
+`--control` 주소의 `GET /stats`는 이 프로세스가 가진 관측 gate의 누적 카운터를 JSON으로 반환합니다. 프로세스 메모리에서 바로 답하며 controller나 Kubernetes API를 호출하지 않습니다. App 수신 리스너(`--listen`, `--tls-listen`, TCP 포트)와 readiness 주소에서는 제공하지 않습니다.
+
+```json
+{
+  "session": "6f1c0a2e-3d4b-4c5d-8e9f-0a1b2c3d4e5f",
+  "observers": [
+    {
+      "id": "AZQx...DQ==",
+      "placement": {"id": "AZQx...Cw=="},
+      "tenant": "demo",
+      "app": {"id": "AZQx...Cg=="},
+      "active": 1,
+      "started": "4",
+      "busyMs": "717885",
+      "closed": false
+    }
+  ],
+  "apps": [
+    {"tenant": "demo", "app": {"id": "AZQx...Cg=="}, "waiting": 2}
+  ]
+}
+```
+
+- `session`: 프록시 프로세스마다 새로 만드는 UUID입니다. 재시작하면 바뀌고 모든 카운터가 0부터 다시 시작합니다. 소비자는 (`session`, observer `id`)를 시계열 키로 쓰고, 증가량은 같은 키 안에서만 계산합니다. 관측 등록(`TrafficService.Add`)의 `session`은 지금처럼 gate마다 따로 만들며 이 값과 다릅니다.
+- `observers`: 등록을 마친 실행별 gate입니다. `id`는 `TrafficService.Add`의 Traffic ID, `placement.id`·`app.id`는 base64 ID, `tenant`는 라우팅의 tenant입니다. `active`·`started`·`busyMs`·`closed`는 `TrafficService.Report`와 같은 계산과 표기(64비트 값은 문자열)를 씁니다. `busyMs`는 읽는 시점까지 적분한 값이므로 마지막 Report 값 이상입니다. 종료가 확인된 gate는 목록에서 빠집니다.
+- `apps`: App별로 닫히지 않은 cold-start 대기 요청 수입니다. 대기 요청이 없는 App은 나오지 않습니다. 대기 요청은 `observers`에 포함하지 않습니다.
+
+응답에는 ID와 카운터만 있고 App manifest·환경 변수·Secret은 없습니다. 다만 App별 부하가 드러나므로 controller만 접근하게 합니다. 설치 매니페스트는 proxy 컨테이너에 `control` 포트(8085)를 열기만 하고 Service로 공개하지 않습니다. NetworkPolicy를 지원하는 CNI에서는 다음처럼 제한할 수 있습니다. Pod을 고르는 정책은 나열하지 않은 수신을 모두 막으므로 App 포트와 readiness 포트도 함께 허용합니다. TLS 리스너를 쓰면 그 포트도 추가합니다.
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wafl-proxy
+  namespace: wafl-system
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/part-of: wafl, app.kubernetes.io/component: proxy}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: web}, {port: health}, {port: 10000, endPort: 10015}]
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/part-of: wafl, app.kubernetes.io/component: controller}
+      ports: [{port: control}]
+```
+
+이 단계에서는 기존 Report도 그대로 보냅니다.
 
 ## 종료와 장애
 
