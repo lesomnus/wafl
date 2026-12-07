@@ -34,6 +34,12 @@ func (c *Controller) scale(ctx context.Context, a *unstructured.Unstructured, d 
 	if sampled && now-state.Date < 1000 {
 		return nil
 	}
+	persisted := d.Annotations[Group+"/scale"]
+	if !sampled {
+		state = scaleState{Date: now, Activity: now, Change: now}
+		_ = json.Unmarshal([]byte(persisted), &state)
+	}
+	current := *d.Spec.Replicas
 	records, e := c.cache.configMaps.ConfigMaps(c.Namespace).List(labels.SelectorFromSet(labels.Set{Kind: "traffic", AppUID: string(a.GetUID())}))
 	if e != nil {
 		return e
@@ -46,11 +52,40 @@ func (c *Controller) scale(ctx context.Context, a *unstructured.Unstructured, d 
 		}
 		observations = append(observations, o)
 	}
-	persisted := d.Annotations[Group+"/scale"]
-	if !sampled {
-		state = scaleState{Date: now, Activity: now, Change: now}
-		_ = json.Unmarshal([]byte(persisted), &state)
+	desired, next := evaluate(s, state, observations, current, now)
+	if desired < current {
+		// A waiting observer is persisted just before Wake raises replicas, but
+		// the two arrive through separate watches. Scaling down on a cache that
+		// has the new replicas and not yet the observer would undo the wake.
+		if observations, e = c.Traffic.all(ctx, string(a.GetUID())); e != nil {
+			return e
+		}
+		desired, next = evaluate(s, state, observations, current, now)
 	}
+	state = next
+	if c.samples == nil {
+		c.samples = map[types.UID]scaleState{}
+	}
+	c.samples[a.GetUID()] = state
+	// The sample lives in memory between ticks. Writing it every tick would
+	// update the Deployment once per second even when nothing scales, and
+	// every write wakes all its watchers. The annotation only seeds the next
+	// leader, so it is written when replicas change or when it is missing.
+	if desired == current && persisted != "" {
+		return nil
+	}
+	data, _ := json.Marshal(state)
+	copy := d.DeepCopy()
+	if copy.Annotations == nil {
+		copy.Annotations = map[string]string{}
+	}
+	copy.Annotations[Group+"/scale"] = string(data)
+	copy.Spec.Replicas = &desired
+	_, e = c.Clients.Kube.AppsV1().Deployments(a.GetNamespace()).Update(ctx, copy, meta.UpdateOptions{})
+	return e
+}
+
+func evaluate(s *wf.Scaling, state scaleState, observations []*wf.Traffic, current int32, now int64) (int32, scaleState) {
 	active := uint64(0)
 	busy := uint64(0)
 	started := uint64(0)
@@ -72,7 +107,6 @@ func (c *Controller) scale(ctx context.Context, a *unstructured.Unstructured, d 
 	}
 	desired := int32(math.Ceil(load / float64(s.Target)))
 	desired = max(int32(s.Min), min(int32(s.Max), desired))
-	current := *d.Spec.Replicas
 	if desired == 0 && now-state.Activity < int64(s.IdleMs) {
 		desired = min(1, current)
 	}
@@ -98,24 +132,5 @@ func (c *Controller) scale(ctx context.Context, a *unstructured.Unstructured, d 
 	state.Date = now
 	state.Busy = busy
 	state.Started = started
-	if c.samples == nil {
-		c.samples = map[types.UID]scaleState{}
-	}
-	c.samples[a.GetUID()] = state
-	// The sample lives in memory between ticks. Writing it every tick would
-	// update the Deployment once per second even when nothing scales, and
-	// every write wakes all its watchers. The annotation only seeds the next
-	// leader, so it is written when replicas change or when it is missing.
-	if desired == current && persisted != "" {
-		return nil
-	}
-	data, _ := json.Marshal(state)
-	copy := d.DeepCopy()
-	if copy.Annotations == nil {
-		copy.Annotations = map[string]string{}
-	}
-	copy.Annotations[Group+"/scale"] = string(data)
-	copy.Spec.Replicas = &desired
-	_, e = c.Clients.Kube.AppsV1().Deployments(a.GetNamespace()).Update(ctx, copy, meta.UpdateOptions{})
-	return e
+	return desired, state
 }

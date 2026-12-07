@@ -2,11 +2,13 @@ package platform
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	wf "github.com/lesomnus/wafl/kubernetes/gen/wafl"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
@@ -186,5 +189,31 @@ func TestOwnedObjectEventEnqueuesApp(t *testing.T) {
 	eventually(t, "Deployment event did not enqueue its App", func() bool { return c.queue.Len() == 1 })
 	if key, _ := c.queue.Get(); key != "demo/example" {
 		t.Fatalf("enqueued %q", key)
+	}
+}
+
+// Wake raises replicas right after persisting a waiting observer. If the
+// Deployment watch delivers first, the cached traffic misses that observer;
+// scale-down must be confirmed against the API.
+func TestScaleDownConfirmsTrafficWithAPI(t *testing.T) {
+	a, _ := fixture()
+	a.Object["spec"].(map[string]any)["scaling"] = map[string]any{"min": int64(0), "max": int64(2), "target": int64(1)}
+	old := time.Now().Add(-time.Hour).UnixMilli()
+	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: appName(a), Namespace: "demo", Annotations: map[string]string{Group + "/scale": fmt.Sprintf(`{"Date":%d,"Activity":%d,"Change":%d}`, old, old, old)}}, Spec: apps.DeploymentSpec{Replicas: Ptr(int32(1))}}
+	kube := fake.NewClientset(d)
+	kube.PrependWatchReactor("configmaps", func(ktesting.Action) (bool, watch.Interface, error) { return true, watch.NewFake(), nil })
+	c := &Controller{Clients: &Clients{Kube: kube}, Namespace: "wafl-system"}
+	c.Traffic = &Traffic{Clients: c.Clients, Namespace: c.Namespace}
+	cached(t, c, true)
+	v := &wf.Traffic{Id: ID(13, "wait"), Session: "proxy", App: &wf.App{Id: ID(10, string(a.GetUID()))}, Activation: true, Active: 1, Started: 1, DateSeen: uint64(time.Now().UnixMilli())}
+	if _, e := kube.CoreV1().ConfigMaps(c.Namespace).Create(context.Background(), waitingRecord(c.Namespace, "demo", a.GetName(), string(a.GetUID()), v), meta.CreateOptions{}); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.scale(context.Background(), a, d); e != nil {
+		t.Fatal(e)
+	}
+	current, _ := kube.AppsV1().Deployments("demo").Get(context.Background(), d.Name, meta.GetOptions{})
+	if *current.Spec.Replicas != 1 {
+		t.Fatal("scaled down while a waiting observer was open")
 	}
 }
