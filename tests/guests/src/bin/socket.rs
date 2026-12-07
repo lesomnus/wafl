@@ -35,15 +35,20 @@ fn main() -> std::io::Result<()> {
         }
     }
     let mut count = 0;
+    // A client that resets its connection ends that request, not the server.
     for stream in listener.incoming() {
-        let mut stream = stream?;
+        let Ok(mut stream) = stream else { continue };
         let mut request = Vec::new();
         let mut byte = [0];
         while !request.ends_with(b"\r\n\r\n") && request.len() < 16 * 1024 {
-            if stream.read(&mut byte)? == 0 {
-                break;
+            match stream.read(&mut byte) {
+                Ok(0) => break,
+                Ok(_) => request.push(byte[0]),
+                Err(_) => {
+                    request.clear();
+                    break;
+                }
             }
-            request.push(byte[0]);
         }
         if request.is_empty() {
             continue;
@@ -109,11 +114,15 @@ fn main() -> std::io::Result<()> {
             }
             _ => format!("{}:{count}", std::env::var("GREETING").unwrap_or_default()),
         };
-        write!(
+        if write!(
             stream,
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
-        )?;
+        )
+        .is_err()
+        {
+            continue;
+        }
         if path == "/slow" {
             std::thread::sleep(Duration::from_millis(400));
         }
