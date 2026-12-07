@@ -30,6 +30,18 @@ impl Counts {
         }
         self.date = Some(now);
     }
+    fn busy_ms(&self) -> u64 {
+        (self.nanos / 1_000_000).min(u128::from(u64::MAX)) as u64
+    }
+}
+
+/// Cumulative counters of one gate, integrated up to the time of reading.
+pub(super) struct Measure {
+    pub active: u32,
+    pub started: u64,
+    pub busy_ms: u64,
+    pub closed: bool,
+    pub registered: bool,
 }
 
 static GROUP: AtomicU64 = AtomicU64::new(1);
@@ -38,7 +50,8 @@ pub(super) struct Gate {
     pub id: String,
     failure: AtomicU16,
     pub placement: Option<Vec<u8>>,
-    tenant: String,
+    pub tenant: String,
+    pub app: Vec<u8>,
     request: Value,
     counts: Mutex<Counts>,
     changed: Notify,
@@ -62,6 +75,7 @@ impl Gate {
             id,
             placement,
             tenant: tenant.into(),
+            app: app.into(),
             request,
             counts: Mutex::new(Counts::default()),
             changed: Notify::new(),
@@ -176,13 +190,7 @@ impl Gate {
                 let mut c = self.counts.lock().unwrap();
                 c.integrate();
                 c.sequence += 1;
-                (
-                    c.sequence,
-                    c.active,
-                    c.started,
-                    (c.nanos / 1_000_000).min(u128::from(u64::MAX)) as u64,
-                    c.closed,
-                )
+                (c.sequence, c.active, c.started, c.busy_ms(), c.closed)
             };
             let request = json!({"ref":{"id":self.id},"sequence":sequence.to_string(),"active":active,"started":started.to_string(),"busyMs":busy.to_string(),"closed":closed});
             match control
@@ -202,6 +210,17 @@ impl Gate {
                 Err(error) => log::warn!("observer {} report: {error}", self.id),
             }
             tokio::time::sleep(Duration::from_millis(if self.closed() { 100 } else { 500 })).await;
+        }
+    }
+    pub fn measure(&self) -> Measure {
+        let mut c = self.counts.lock().unwrap();
+        c.integrate();
+        Measure {
+            active: c.active,
+            started: c.started,
+            busy_ms: c.busy_ms(),
+            closed: c.closed,
+            registered: c.registered,
         }
     }
     pub fn waiting(self: &Arc<Self>) -> Waiting {
@@ -226,5 +245,61 @@ impl Drop for Waiting {
         c.active = 0;
         c.closed = true;
         self.0.changed.notify_waiters();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn registered() -> Arc<Gate> {
+        let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16]);
+        gate.counts.lock().unwrap().registered = true;
+        gate
+    }
+    // The values Report sends after one integration step.
+    fn report(gate: &Gate) -> (u32, u64, u64, bool) {
+        let mut c = gate.counts.lock().unwrap();
+        c.integrate();
+        (c.active, c.started, c.busy_ms(), c.closed)
+    }
+    #[test]
+    fn measure_matches_report_during_and_after_a_request() {
+        let gate = registered();
+        let admission = gate.enter().unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        let (active, started, busy, closed) = report(&gate);
+        let m = gate.measure();
+        assert_eq!((m.active, m.started, m.closed), (active, started, closed));
+        assert_eq!((m.active, m.started), (1, 1));
+        // Reading integrates up to now, as the next Report would.
+        assert!(m.busy_ms >= busy && busy >= 30);
+        drop(admission);
+        let m = gate.measure();
+        std::thread::sleep(Duration::from_millis(20));
+        let (active, started, busy, closed) = report(&gate);
+        assert_eq!(
+            (m.active, m.started, m.busy_ms, m.closed),
+            (active, started, busy, closed)
+        );
+        assert_eq!((active, started), (0, 1));
+        let _second = gate.enter().unwrap();
+        gate.close();
+        let m = gate.measure();
+        assert_eq!((m.active, m.started, m.closed), (1, 2, true));
+        assert!(gate.enter().is_none(), "a closed gate admitted a request");
+    }
+    #[test]
+    fn measure_does_not_double_count_busy_time() {
+        let gate = registered();
+        let start = Instant::now();
+        let admission = gate.enter().unwrap();
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_millis(10));
+            gate.measure();
+        }
+        drop(admission);
+        let elapsed = start.elapsed().as_millis() as u64;
+        let read = gate.measure().busy_ms;
+        assert!((50..=elapsed).contains(&read), "{read}ms of {elapsed}ms");
     }
 }

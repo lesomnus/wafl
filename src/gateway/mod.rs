@@ -3,6 +3,7 @@
 mod control;
 mod http;
 mod state;
+mod stats;
 mod tcp;
 mod traffic;
 
@@ -34,6 +35,9 @@ pub struct Options {
     pub listen: SocketAddr,
     #[arg(long, default_value = "0.0.0.0:8084")]
     pub health: SocketAddr,
+    /// Controller-only statistics (`GET /stats`); never an App-facing port.
+    #[arg(long, default_value = "0.0.0.0:8085")]
+    pub control: SocketAddr,
     /// Bind the platform TCP port pool (10000..10015) on this address.
     #[arg(long, default_value = "0.0.0.0")]
     pub tcp_ip: IpAddr,
@@ -112,6 +116,15 @@ pub fn serve(options: Options) -> Result<()> {
         (1..=3600).contains(&options.drain_seconds),
         "drain-seconds must be between 1 and 3600"
     );
+    let mut ports = vec![options.listen.port(), options.health.port()];
+    ports.extend(options.tls_listen.map(|a| a.port()));
+    if !options.http_only {
+        ports.extend(10000..=10015);
+    }
+    ensure!(
+        !ports.contains(&options.control.port()),
+        "control must use a port apart from the App-facing and health listeners"
+    );
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .try_init();
     let state = state::State::new(
@@ -174,6 +187,15 @@ pub fn serve(options: Options) -> Result<()> {
     health.threads = Some(1);
     health.add_tcp(&options.health.to_string());
     server.add_service(health);
+    let mut control = Service::new(
+        "WAFL control".into(),
+        stats::Stats {
+            state: state.clone(),
+        },
+    );
+    control.threads = Some(1);
+    control.add_tcp(&options.control.to_string());
+    server.add_service(control);
     if !options.http_only {
         let mut tcp = Service::new(
             "WAFL TCP".into(),
