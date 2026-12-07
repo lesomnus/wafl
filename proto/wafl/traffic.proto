@@ -9,13 +9,14 @@ option go_package = "github.com/lesomnus/wafl/proto/wafl";
 option features.field_presence = IMPLICIT;
 
 // One observer's admission gate for a placement, or a proxy's cold-start
-// requests for an App. Add supplies exactly one of placement or app. App-only
-// Add registers waiting demand counted as one request (active=started=1,
-// activation=true); the proxy reports how many requests it queues behind it in
-// its statistics. Report closes it once its last request is admitted through a
-// placement observer, cancelled, or timed out.
-// Register before forwarding. closed is irreversible. Missing heartbeats NEVER
-// prove that a stream ended or authorize endpoint reuse.
+// requests for an App. Add supplies exactly one of placement or app; the
+// registering proxy must name its own Pod (proxy_pod, proxy_pod_uid), which
+// owns the record. App-only Add registers waiting demand (activation=true).
+// Register before forwarding. closed is irreversible and means every stream the
+// gate admitted has ended. The proxy only serves its counters; the leader reads
+// them from the proxy and records closure. Load is never stored here: it is
+// exported as controller metrics. Missing heartbeats NEVER prove that a stream
+// ended or authorize endpoint reuse.
 message Traffic {
   option (orm.message) = {rpc: {add: {}, get: {}}};
   option (payday.entity) = {
@@ -28,14 +29,12 @@ message Traffic {
   App app = 8 [(orm.edge) = {immutable: true}];
   Placement placement = 9 [(orm.edge) = {nullable: true}];
   string session = 10 [(orm.field) = {immutable: true}];
-  uint64 sequence = 11 [(payday.field) = {stamped: true}];
-  uint32 active = 12 [(payday.field) = {stamped: true}];
-  reserved 13, 14, 15;
-  uint64 started = 16 [(payday.field) = {stamped: true}];
-  uint64 busy_ms = 17 [(payday.field) = {stamped: true}];
+  // 11, 12, 16, 17 and 20 were the counters sequence, active, started, busy_ms
+  // and date_seen.
+  reserved 11, 12, 13, 14, 15, 16, 17;
   bool closed = 18 [(payday.field) = {stamped: true}];
   bool draining = 19 [(payday.field) = {stamped: true}];
-  uint64 date_seen = 20 [(payday.field) = {stamped: true}];
+  reserved 20;
   uint64 revision = 21 [(orm.field) = {immutable: true}];
   bool activation = 22 [(payday.field) = {stamped: true}];
   // The proxy Pod which registered this observer, from the downward API. On

@@ -29,13 +29,8 @@ type TrafficAddRequest struct {
 	App           *AppRef                `protobuf:"bytes,8,opt,name=app" json:"app,omitempty"`
 	Placement     *PlacementRef          `protobuf:"bytes,9,opt,name=placement" json:"placement,omitempty"`
 	Session       string                 `protobuf:"bytes,10,opt,name=session" json:"session,omitempty"`
-	Sequence      uint64                 `protobuf:"varint,11,opt,name=sequence" json:"sequence,omitempty"`
-	Active        uint32                 `protobuf:"varint,12,opt,name=active" json:"active,omitempty"`
-	Started       uint64                 `protobuf:"varint,16,opt,name=started" json:"started,omitempty"`
-	BusyMs        uint64                 `protobuf:"varint,17,opt,name=busy_ms,json=busyMs" json:"busy_ms,omitempty"`
 	Closed        bool                   `protobuf:"varint,18,opt,name=closed" json:"closed,omitempty"`
 	Draining      bool                   `protobuf:"varint,19,opt,name=draining" json:"draining,omitempty"`
-	DateSeen      uint64                 `protobuf:"varint,20,opt,name=date_seen,json=dateSeen" json:"date_seen,omitempty"`
 	Revision      uint64                 `protobuf:"varint,21,opt,name=revision" json:"revision,omitempty"`
 	Activation    bool                   `protobuf:"varint,22,opt,name=activation" json:"activation,omitempty"`
 	ProxyPod      string                 `protobuf:"bytes,23,opt,name=proxy_pod,json=proxyPod" json:"proxy_pod,omitempty"`
@@ -109,34 +104,6 @@ func (x *TrafficAddRequest) GetSession() string {
 	return ""
 }
 
-func (x *TrafficAddRequest) GetSequence() uint64 {
-	if x != nil {
-		return x.Sequence
-	}
-	return 0
-}
-
-func (x *TrafficAddRequest) GetActive() uint32 {
-	if x != nil {
-		return x.Active
-	}
-	return 0
-}
-
-func (x *TrafficAddRequest) GetStarted() uint64 {
-	if x != nil {
-		return x.Started
-	}
-	return 0
-}
-
-func (x *TrafficAddRequest) GetBusyMs() uint64 {
-	if x != nil {
-		return x.BusyMs
-	}
-	return 0
-}
-
 func (x *TrafficAddRequest) GetClosed() bool {
 	if x != nil {
 		return x.Closed
@@ -149,13 +116,6 @@ func (x *TrafficAddRequest) GetDraining() bool {
 		return x.Draining
 	}
 	return false
-}
-
-func (x *TrafficAddRequest) GetDateSeen() uint64 {
-	if x != nil {
-		return x.DateSeen
-	}
-	return 0
 }
 
 func (x *TrafficAddRequest) GetRevision() uint64 {
@@ -311,13 +271,8 @@ type TrafficSelect struct {
 	App           *AppSelect             `protobuf:"bytes,8,opt,name=app" json:"app,omitempty"`
 	Placement     *PlacementSelect       `protobuf:"bytes,9,opt,name=placement" json:"placement,omitempty"`
 	Session       *bool                  `protobuf:"varint,10,opt,name=session" json:"session,omitempty"`
-	Sequence      *bool                  `protobuf:"varint,11,opt,name=sequence" json:"sequence,omitempty"`
-	Active        *bool                  `protobuf:"varint,12,opt,name=active" json:"active,omitempty"`
-	Started       *bool                  `protobuf:"varint,16,opt,name=started" json:"started,omitempty"`
-	BusyMs        *bool                  `protobuf:"varint,17,opt,name=busy_ms,json=busyMs" json:"busy_ms,omitempty"`
 	Closed        *bool                  `protobuf:"varint,18,opt,name=closed" json:"closed,omitempty"`
 	Draining      *bool                  `protobuf:"varint,19,opt,name=draining" json:"draining,omitempty"`
-	DateSeen      *bool                  `protobuf:"varint,20,opt,name=date_seen,json=dateSeen" json:"date_seen,omitempty"`
 	Revision      *bool                  `protobuf:"varint,21,opt,name=revision" json:"revision,omitempty"`
 	Activation    *bool                  `protobuf:"varint,22,opt,name=activation" json:"activation,omitempty"`
 	ProxyPod      *bool                  `protobuf:"varint,23,opt,name=proxy_pod,json=proxyPod" json:"proxy_pod,omitempty"`
@@ -391,34 +346,6 @@ func (x *TrafficSelect) GetSession() bool {
 	return false
 }
 
-func (x *TrafficSelect) GetSequence() bool {
-	if x != nil && x.Sequence != nil {
-		return *x.Sequence
-	}
-	return false
-}
-
-func (x *TrafficSelect) GetActive() bool {
-	if x != nil && x.Active != nil {
-		return *x.Active
-	}
-	return false
-}
-
-func (x *TrafficSelect) GetStarted() bool {
-	if x != nil && x.Started != nil {
-		return *x.Started
-	}
-	return false
-}
-
-func (x *TrafficSelect) GetBusyMs() bool {
-	if x != nil && x.BusyMs != nil {
-		return *x.BusyMs
-	}
-	return false
-}
-
 func (x *TrafficSelect) GetClosed() bool {
 	if x != nil && x.Closed != nil {
 		return *x.Closed
@@ -429,13 +356,6 @@ func (x *TrafficSelect) GetClosed() bool {
 func (x *TrafficSelect) GetDraining() bool {
 	if x != nil && x.Draining != nil {
 		return *x.Draining
-	}
-	return false
-}
-
-func (x *TrafficSelect) GetDateSeen() bool {
-	if x != nil && x.DateSeen != nil {
-		return *x.DateSeen
 	}
 	return false
 }
@@ -780,21 +700,16 @@ var File_wafl_traffic_svc_g_proto protoreflect.FileDescriptor
 
 const file_wafl_traffic_svc_g_proto_rawDesc = "" +
 	"\n" +
-	"\x18wafl/traffic_svc.g.proto\x12\x04wafl\x1a\torm.proto\x1a\x14wafl/app_svc.g.proto\x1a\x1ewafl/payday/tenant_svc.g.proto\x1a\x1awafl/placement_svc.g.proto\x1a\x12wafl/traffic.proto\"\xc9\x04\n" +
+	"\x18wafl/traffic_svc.g.proto\x12\x04wafl\x1a\torm.proto\x1a\x14wafl/app_svc.g.proto\x1a\x1ewafl/payday/tenant_svc.g.proto\x1a\x1awafl/placement_svc.g.proto\x1a\x12wafl/traffic.proto\"\xa2\x03\n" +
 	"\x11TrafficAddRequest\x12\x16\n" +
 	"\x02id\x18\x01 \x01(\fB\x06\xea\x82\x16\x02\x10@R\x02id\x12'\n" +
 	"\x06tenant\x18\x02 \x01(\v2\x0f.wafl.TenantRefR\x06tenant\x12\x1e\n" +
 	"\x03app\x18\b \x01(\v2\f.wafl.AppRefR\x03app\x120\n" +
 	"\tplacement\x18\t \x01(\v2\x12.wafl.PlacementRefR\tplacement\x12\x1f\n" +
 	"\asession\x18\n" +
-	" \x01(\tB\x05\xaa\x01\x02\b\x02R\asession\x12!\n" +
-	"\bsequence\x18\v \x01(\x04B\x05\xaa\x01\x02\b\x02R\bsequence\x12\x1d\n" +
-	"\x06active\x18\f \x01(\rB\x05\xaa\x01\x02\b\x02R\x06active\x12\x1f\n" +
-	"\astarted\x18\x10 \x01(\x04B\x05\xaa\x01\x02\b\x02R\astarted\x12\x1e\n" +
-	"\abusy_ms\x18\x11 \x01(\x04B\x05\xaa\x01\x02\b\x02R\x06busyMs\x12\x1d\n" +
+	" \x01(\tB\x05\xaa\x01\x02\b\x02R\asession\x12\x1d\n" +
 	"\x06closed\x18\x12 \x01(\bB\x05\xaa\x01\x02\b\x02R\x06closed\x12!\n" +
-	"\bdraining\x18\x13 \x01(\bB\x05\xaa\x01\x02\b\x02R\bdraining\x12\"\n" +
-	"\tdate_seen\x18\x14 \x01(\x04B\x05\xaa\x01\x02\b\x02R\bdateSeen\x12!\n" +
+	"\bdraining\x18\x13 \x01(\bB\x05\xaa\x01\x02\b\x02R\bdraining\x12!\n" +
 	"\brevision\x18\x15 \x01(\x04B\x05\xaa\x01\x02\b\x02R\brevision\x12%\n" +
 	"\n" +
 	"activation\x18\x16 \x01(\bB\x05\xaa\x01\x02\b\x02R\n" +
@@ -807,21 +722,16 @@ const file_wafl_traffic_svc_g_proto_rawDesc = "" +
 	"\n" +
 	"TrafficRef\x12\x18\n" +
 	"\x02id\x18\x01 \x01(\fB\x06\xea\x82\x16\x02\x10@H\x00R\x02idB\x05\n" +
-	"\x03key\"\xf4\x03\n" +
+	"\x03key\"\xf0\x02\n" +
 	"\rTrafficSelect\x12\x10\n" +
 	"\x03all\x18\x01 \x01(\bR\x03all\x12*\n" +
 	"\x06tenant\x18\x02 \x01(\v2\x12.wafl.TenantSelectR\x06tenant\x12!\n" +
 	"\x03app\x18\b \x01(\v2\x0f.wafl.AppSelectR\x03app\x123\n" +
 	"\tplacement\x18\t \x01(\v2\x15.wafl.PlacementSelectR\tplacement\x12\x18\n" +
 	"\asession\x18\n" +
-	" \x01(\bR\asession\x12\x1a\n" +
-	"\bsequence\x18\v \x01(\bR\bsequence\x12\x16\n" +
-	"\x06active\x18\f \x01(\bR\x06active\x12\x18\n" +
-	"\astarted\x18\x10 \x01(\bR\astarted\x12\x17\n" +
-	"\abusy_ms\x18\x11 \x01(\bR\x06busyMs\x12\x16\n" +
+	" \x01(\bR\asession\x12\x16\n" +
 	"\x06closed\x18\x12 \x01(\bR\x06closed\x12\x1a\n" +
-	"\bdraining\x18\x13 \x01(\bR\bdraining\x12\x1b\n" +
-	"\tdate_seen\x18\x14 \x01(\bR\bdateSeen\x12\x1a\n" +
+	"\bdraining\x18\x13 \x01(\bR\bdraining\x12\x1a\n" +
 	"\brevision\x18\x15 \x01(\bR\brevision\x12\x1e\n" +
 	"\n" +
 	"activation\x18\x16 \x01(\bR\n" +

@@ -407,20 +407,10 @@
         f9 -> Nullable<Binary>,
         /// wafl.Traffic.session
         f10 -> Text,
-        /// wafl.Traffic.sequence
-        f11 -> Text,
-        /// wafl.Traffic.active
-        f12 -> BigInt,
-        /// wafl.Traffic.started
-        f16 -> Text,
-        /// wafl.Traffic.busy_ms
-        f17 -> Text,
         /// wafl.Traffic.closed
         f18 -> Bool,
         /// wafl.Traffic.draining
         f19 -> Bool,
-        /// wafl.Traffic.date_seen
-        f20 -> Text,
         /// wafl.Traffic.revision
         f21 -> Text,
         /// wafl.Traffic.activation

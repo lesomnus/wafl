@@ -56,6 +56,9 @@ func (c *Controller) run(ctx context.Context) {
 	}
 	c.watch()
 	c.leading = time.Now().UnixMilli()
+	if e := c.collectLegacyTraffic(ctx); e != nil {
+		slog.Error("delete legacy traffic records", "error", e)
+	}
 	go c.pull(ctx)
 	c.queue.Add(sweep)
 	go func() { <-ctx.Done(); c.queue.ShutDown() }()
@@ -327,6 +330,7 @@ func (c *Controller) Serve(ctx context.Context) error {
 		w.WriteHeader(200)
 	})
 	mux.HandleFunc("GET /proxy", c.proxy)
+	mux.HandleFunc("GET /metrics", c.metrics)
 	server := &http.Server{Addr: c.Listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second, Protocols: new(http.Protocols)}
 	server.Protocols.SetHTTP1(true)
 	server.Protocols.SetUnencryptedHTTP2(true)

@@ -1403,30 +1403,6 @@
           "immutable": true
         },
         {
-          "name": "sequence",
-          "json": "sequence",
-          "number": 11,
-          "kind": "UINT64"
-        },
-        {
-          "name": "active",
-          "json": "active",
-          "number": 12,
-          "kind": "UINT32"
-        },
-        {
-          "name": "started",
-          "json": "started",
-          "number": 16,
-          "kind": "UINT64"
-        },
-        {
-          "name": "busy_ms",
-          "json": "busyMs",
-          "number": 17,
-          "kind": "UINT64"
-        },
-        {
           "name": "closed",
           "json": "closed",
           "number": 18,
@@ -1437,12 +1413,6 @@
           "json": "draining",
           "number": 19,
           "kind": "BOOL"
-        },
-        {
-          "name": "date_seen",
-          "json": "dateSeen",
-          "number": 20,
-          "kind": "UINT64"
         },
         {
           "name": "revision",

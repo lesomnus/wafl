@@ -34,11 +34,10 @@ type caches struct {
 	replicaSets             appslisters.ReplicaSetLister
 	services                corelisters.ServiceLister
 	slices                  discoverylisters.EndpointSliceLister
-	snapshots               corelisters.SecretLister    // managed Secret snapshots
-	sources                 cache.SharedIndexInformer   // Secret metadata, never values
-	configMaps              corelisters.ConfigMapLister // system namespace; legacy traffic records
-	observers               cache.SharedIndexInformer   // system namespace
-	system                  corelisters.PodLister       // proxy and runner Pods
+	snapshots               corelisters.SecretLister  // managed Secret snapshots
+	sources                 cache.SharedIndexInformer // Secret metadata, never values
+	observers               cache.SharedIndexInformer // system namespace
+	system                  corelisters.PodLister     // proxy and runner Pods
 	nodes                   corelisters.NodeLister
 	cluster, managed, owned informers.SharedInformerFactory
 	namespaced, runtime     informers.SharedInformerFactory
@@ -87,18 +86,18 @@ func (k *caches) startFactories(ctx context.Context) {
 func (k *caches) lead(ctx context.Context) bool {
 	deployments, replicaSets, services := k.managed.Apps().V1().Deployments(), k.managed.Apps().V1().ReplicaSets(), k.managed.Core().V1().Services()
 	endpoints, snapshots := k.owned.Discovery().V1().EndpointSlices(), k.managed.Core().V1().Secrets()
-	configMaps, system, nodes := k.namespaced.Core().V1().ConfigMaps(), k.namespaced.Core().V1().Pods(), k.runtime.Core().V1().Nodes()
+	system, nodes := k.namespaced.Core().V1().Pods(), k.runtime.Core().V1().Nodes()
 	k.deployments, k.replicaSets, k.services, k.slices, k.snapshots = deployments.Lister(), replicaSets.Lister(), services.Lister(), endpoints.Lister(), snapshots.Lister()
-	k.configMaps, k.system, k.nodes = configMaps.Lister(), system.Lister(), nodes.Lister()
+	k.system, k.nodes = system.Lister(), nodes.Lister()
 	// Apps may reference any Secret. Only identities are cached; a value is read
 	// from the API when its snapshot has to be created.
 	k.sources = metadatainformer.NewFilteredMetadataInformer(k.metadata, core.SchemeGroupVersion.WithResource("secrets"), "", 0, cache.Indexers{}, nil).Informer()
 	go k.sources.RunWithContext(ctx)
 	k.observers = dynamicinformer.NewFilteredDynamicInformer(k.dynamic, Observers, k.namespace, 0, cache.Indexers{}, nil).Informer()
 	go k.observers.RunWithContext(ctx)
-	names := []string{"apps", "namespaces", "pods", "deployments", "replicasets", "services", "endpointslices", "secret snapshots", "configmaps", "system pods", "nodes", "secrets", "observers"}
+	names := []string{"apps", "namespaces", "pods", "deployments", "replicasets", "services", "endpointslices", "secret snapshots", "system pods", "nodes", "secrets", "observers"}
 	synced := slices.Clip(k.shared)
-	for _, i := range []cache.SharedIndexInformer{deployments.Informer(), replicaSets.Informer(), services.Informer(), endpoints.Informer(), snapshots.Informer(), configMaps.Informer(), system.Informer(), nodes.Informer(), k.sources, k.observers} {
+	for _, i := range []cache.SharedIndexInformer{deployments.Informer(), replicaSets.Informer(), services.Informer(), endpoints.Informer(), snapshots.Informer(), system.Informer(), nodes.Informer(), k.sources, k.observers} {
 		synced = append(synced, i.HasSynced)
 	}
 	k.startFactories(ctx)
@@ -121,8 +120,8 @@ func (k *caches) lead(ctx context.Context) bool {
 	return cache.WaitForCacheSync(ctx.Done(), synced...)
 }
 
-// traffic merges cached Observers with cached legacy records. Callers that
-// must not miss a registration read the API instead.
+// traffic reads cached Observers. Callers that must not miss a registration
+// read the API instead.
 func (k *caches) traffic(set labels.Set) ([]*trafficRecord, error) {
 	selector := labels.SelectorFromSet(set)
 	observers := []*unstructured.Unstructured{}
@@ -131,11 +130,7 @@ func (k *caches) traffic(set labels.Set) ([]*trafficRecord, error) {
 			observers = append(observers, u)
 		}
 	}
-	legacy, e := k.configMaps.ConfigMaps(k.namespace).List(selector)
-	if e != nil {
-		return nil, e
-	}
-	return mergeTraffic(observers, legacy)
+	return observerRecords(observers)
 }
 
 func (c *Controller) activeApps() []unstructured.Unstructured {

@@ -251,40 +251,28 @@ func TestOwnedObjectEventEnqueuesApp(t *testing.T) {
 // Deployment watch delivers first, the cached traffic misses that observer;
 // scale-down must be confirmed against the API.
 func TestScaleDownConfirmsTrafficWithAPI(t *testing.T) {
-	// A legacy record is written by an older controller. An Observer is created
-	// without status, as the API server stores it, and still counts as waiting.
-	for _, observer := range []bool{false, true} {
-		t.Run(map[bool]string{false: "legacy", true: "observer"}[observer], func(t *testing.T) {
-			a, _ := fixture()
-			a.Object["spec"].(map[string]any)["scaling"] = map[string]any{"min": int64(0), "max": int64(2), "target": int64(1)}
-			old := time.Now().Add(-time.Hour).UnixMilli()
-			d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: appName(a), Namespace: "demo", Annotations: map[string]string{Group + "/scale": fmt.Sprintf(`{"Date":%d,"Activity":%d,"Change":%d}`, old, old, old)}}, Spec: apps.DeploymentSpec{Replicas: Ptr(int32(1))}}
-			kube := fake.NewClientset(d)
-			dynamic := fakeDynamic()
-			kube.PrependWatchReactor("configmaps", func(ktesting.Action) (bool, watch.Interface, error) { return true, watch.NewFake(), nil })
-			dynamic.PrependWatchReactor("observers", func(ktesting.Action) (bool, watch.Interface, error) { return true, watch.NewFake(), nil })
-			c := &Controller{Clients: &Clients{Kube: kube, Dynamic: dynamic}, Namespace: "wafl-system"}
-			c.Traffic = &Traffic{Clients: c.Clients, Namespace: c.Namespace}
-			cached(t, c, true)
-			v := &wf.Traffic{Id: ID(13, "wait"), Session: "proxy", App: &wf.App{Id: ID(10, string(a.GetUID()))}, Activation: true, Active: 1, Started: 1, DateSeen: uint64(time.Now().UnixMilli())}
-			cm := waitingRecord(c.Namespace, "demo", a.GetName(), string(a.GetUID()), v, nil)
-			var e error
-			if observer {
-				_, e = dynamic.Resource(Observers).Namespace(c.Namespace).Create(context.Background(), observerObject(cm, v), meta.CreateOptions{})
-			} else {
-				_, e = kube.CoreV1().ConfigMaps(c.Namespace).Create(context.Background(), cm, meta.CreateOptions{})
-			}
-			if e != nil {
-				t.Fatal(e)
-			}
-			if e := c.scale(context.Background(), a, d); e != nil {
-				t.Fatal(e)
-			}
-			current, _ := kube.AppsV1().Deployments("demo").Get(context.Background(), d.Name, meta.GetOptions{})
-			if *current.Spec.Replicas != 1 {
-				t.Fatal("scaled down while a waiting observer was open")
-			}
-		})
+	// The Observer is created without status, as the API server stores it,
+	// and still counts as waiting.
+	a, _ := fixture()
+	a.Object["spec"].(map[string]any)["scaling"] = map[string]any{"min": int64(0), "max": int64(2), "target": int64(1)}
+	old := time.Now().Add(-time.Hour).UnixMilli()
+	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: appName(a), Namespace: "demo", Annotations: map[string]string{Group + "/scale": fmt.Sprintf(`{"Date":%d,"Activity":%d,"Change":%d}`, old, old, old)}}, Spec: apps.DeploymentSpec{Replicas: Ptr(int32(1))}}
+	kube := fake.NewClientset(d)
+	dynamic := fakeDynamic()
+	dynamic.PrependWatchReactor("observers", func(ktesting.Action) (bool, watch.Interface, error) { return true, watch.NewFake(), nil })
+	c := &Controller{Clients: &Clients{Kube: kube, Dynamic: dynamic}, Namespace: "wafl-system"}
+	c.Traffic = &Traffic{Clients: c.Clients, Namespace: c.Namespace}
+	cached(t, c, true)
+	v := &wf.Traffic{Id: ID(13, "wait"), Session: "proxy", Activation: true}
+	if _, e := dynamic.Resource(Observers).Namespace(c.Namespace).Create(context.Background(), newObserver(c.Namespace, v, "demo", a.GetName(), string(a.GetUID()), nil, nil), meta.CreateOptions{}); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.scale(context.Background(), a, d); e != nil {
+		t.Fatal(e)
+	}
+	current, _ := kube.AppsV1().Deployments("demo").Get(context.Background(), d.Name, meta.GetOptions{})
+	if *current.Spec.Replicas != 1 {
+		t.Fatal("scaled down while a waiting observer was open")
 	}
 }
 

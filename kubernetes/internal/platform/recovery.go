@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -125,15 +126,51 @@ func (c *Controller) reap(ctx context.Context) error {
 		return e
 	}
 	for _, r := range items {
-		if !final(r.value) || time.Now().UnixMilli()-int64(r.value.DateSeen) <= 600000 {
+		if !r.final() || time.Now().UnixMilli()-r.closedAt <= 600000 {
 			continue
 		}
-		if r.observer != nil {
-			_ = c.Clients.Dynamic.Resource(Observers).Namespace(c.Namespace).Delete(ctx, r.observer.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{ResourceVersion: Ptr(r.observer.GetResourceVersion())}})
+		_ = c.Clients.Dynamic.Resource(Observers).Namespace(c.Namespace).Delete(ctx, r.observer.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{ResourceVersion: Ptr(r.observer.GetResourceVersion())}})
+	}
+	return nil
+}
+
+// collectLegacyTraffic deletes the wafl-traffic-* ConfigMaps that releases
+// before Observers wrote, once each time a replica starts leading. Nothing
+// reads them any more. The previous release stored every observer as an
+// Observer as well, so upgrades must pass through it; a marker without an
+// Observer that is not closed is still deleted, with a warning, because no
+// component of this release could honour it. It is one list and a delete per
+// marker found.
+func (c *Controller) collectLegacyTraffic(ctx context.Context) error {
+	api := c.Clients.Kube.CoreV1().ConfigMaps(c.Namespace)
+	items, e := api.List(ctx, meta.ListOptions{LabelSelector: Kind + "=traffic"})
+	if e != nil {
+		return e
+	}
+	deleted := 0
+	for i := range items.Items {
+		cm := &items.Items[i]
+		if !strings.HasPrefix(cm.Name, "wafl-traffic-") {
+			continue
 		}
-		if r.legacy != nil {
-			_ = c.Clients.Kube.CoreV1().ConfigMaps(c.Namespace).Delete(ctx, r.legacy.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{ResourceVersion: Ptr(r.legacy.ResourceVersion)}})
+		if _, found, _ := c.cache.observers.GetStore().GetByKey(c.Namespace + "/" + cm.Name); !found {
+			var v struct {
+				Closed bool   `json:"closed"`
+				Active uint32 `json:"active"`
+			}
+			if json.Unmarshal([]byte(cm.Data["value"]), &v) != nil || !v.Closed || v.Active != 0 {
+				slog.Warn("deleting an open traffic record without an Observer; upgrades must pass through the previous release", "record", cm.Name)
+			}
 		}
+		e = api.Delete(ctx, cm.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: Ptr(cm.UID)}})
+		if e == nil {
+			deleted++
+		} else if !apierrors.IsNotFound(e) && !apierrors.IsConflict(e) {
+			return e
+		}
+	}
+	if deleted > 0 {
+		slog.Info("deleted legacy traffic records", "count", deleted)
 	}
 	return nil
 }

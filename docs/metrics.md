@@ -2,7 +2,7 @@
 
 runner는 프로세스 설정의 `metrics.endpoint`로 OTLP/HTTP protobuf 메트릭을 주기적으로 전송합니다. 앱의 Manifest나 게스트 SDK 설정은 필요하지 않습니다. endpoint가 있는 `metrics` 객체를 생략하거나 `null`로 지정하면 exporter·수집 스레드를 만들지 않습니다.
 
-이 기능은 runner에서 수집기로 보내는 관측 경로입니다. 플랫폼의 [자동 증감](autoscaling.md)은 Pingora proxy의 `Traffic` 보고를 사용하며 OTLP를 읽지 않습니다. runner의 상태·용량은 [Runner API](operations.md#시작과-관측)로 조회합니다.
+이 기능은 runner에서 수집기로 보내는 관측 경로입니다. 플랫폼의 [자동 증감](autoscaling.md)은 leader controller가 Pingora proxy의 `/stats`에서 읽은 부하를 사용하며 OTLP를 읽지 않습니다. 그 부하는 controller의 [`/metrics`](controller.md#메트릭)가 Prometheus 형식으로 내보냅니다. runner의 상태·용량은 [Runner API](operations.md#시작과-관측)로 조회합니다.
 
 ## 설정
 
