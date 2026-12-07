@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	metadatafake "k8s.io/client-go/metadata/fake"
 	ktesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
@@ -30,6 +31,9 @@ func cached(t *testing.T, c *Controller, leader bool) {
 	t.Helper()
 	if c.Clients.Dynamic == nil {
 		c.Clients.Dynamic = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{Apps: "AppList"})
+	}
+	if c.Clients.Metadata == nil {
+		c.Clients.Metadata = mirrorSecrets(t, c.Clients.Kube.(*fake.Clientset))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -46,6 +50,50 @@ func cached(t *testing.T, c *Controller, leader bool) {
 		t.Fatal("caches did not sync")
 	}
 	c.ready.Store(true)
+}
+
+// mirrorSecrets serves the fake clientset's Secrets as metadata, as the API
+// server does for metadata clients.
+func mirrorSecrets(t *testing.T, kube *fake.Clientset) *metadatafake.FakeMetadataClient {
+	t.Helper()
+	scheme := metadatafake.NewTestScheme()
+	if e := meta.AddMetaToScheme(scheme); e != nil {
+		t.Fatal(e)
+	}
+	m := metadatafake.NewSimpleMetadataClient(scheme)
+	resource := core.SchemeGroupVersion.WithResource("secrets")
+	partial := func(s *core.Secret) *meta.PartialObjectMetadata {
+		return &meta.PartialObjectMetadata{TypeMeta: meta.TypeMeta{APIVersion: "v1", Kind: "Secret"}, ObjectMeta: *s.ObjectMeta.DeepCopy()}
+	}
+	existing, e := kube.Tracker().List(resource, core.SchemeGroupVersion.WithKind("Secret"), "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for i := range existing.(*core.SecretList).Items {
+		if e = m.Tracker().Add(partial(&existing.(*core.SecretList).Items[i])); e != nil {
+			t.Fatal(e)
+		}
+	}
+	react := ktesting.ObjectReaction(kube.Tracker())
+	kube.PrependReactor("*", "secrets", func(action ktesting.Action) (bool, runtime.Object, error) {
+		handled, o, e := react(action)
+		if e != nil {
+			return handled, o, e
+		}
+		switch action.GetVerb() {
+		case "create":
+			e = m.Tracker().Create(resource, partial(o.(*core.Secret)), action.GetNamespace())
+		case "update":
+			e = m.Tracker().Update(resource, partial(o.(*core.Secret)), action.GetNamespace())
+		case "delete":
+			e = m.Tracker().Delete(resource, action.GetNamespace(), action.(ktesting.DeleteAction).GetName())
+		}
+		if e != nil {
+			t.Error("mirror Secret metadata", e)
+		}
+		return handled, o, e
+	})
+	return m
 }
 func eventually(t *testing.T, what string, f func() bool) {
 	t.Helper()
@@ -115,13 +163,15 @@ func TestSteadyReconcileMakesNoRequests(t *testing.T) {
 		pass()
 	}
 	eventually(t, "caches did not settle", settled)
+	metadata := &c.Clients.Metadata.(*metadatafake.FakeMetadataClient).Fake
 	kube.ClearActions()
 	dynamic.ClearActions()
+	metadata.ClearActions()
 	for range 3 {
 		age(c)
 		pass()
 	}
-	if r := requests(&kube.Fake, &dynamic.Fake); len(r) != 0 {
+	if r := requests(&kube.Fake, &dynamic.Fake, metadata); len(r) != 0 {
 		t.Fatalf("steady reconcile made API requests: %v", r)
 	}
 	d, _ := c.cache.deployments.Deployments("demo").List(labels.Everything())
@@ -215,5 +265,37 @@ func TestScaleDownConfirmsTrafficWithAPI(t *testing.T) {
 	current, _ := kube.AppsV1().Deployments("demo").Get(context.Background(), d.Name, meta.GetOptions{})
 	if *current.Spec.Replicas != 1 {
 		t.Fatal("scaled down while a waiting observer was open")
+	}
+}
+
+// A source version without the referenced key is read once; later passes
+// decide from the cached identity instead of reading the value again.
+func TestMissingSecretKeyIsReadOncePerVersion(t *testing.T) {
+	a, s := fixture()
+	s.Secrets = []*wf.Secret{{Env: "TOKEN", Source: &wf.Secret_SecretKeyRef{SecretKeyRef: &wf.SecretKeyRef{Name: "source", Key: "absent", Optional: true}}}}
+	source := &core.Secret{ObjectMeta: meta.ObjectMeta{Name: "source", Namespace: "demo", UID: "source", ResourceVersion: "1"}, Data: map[string][]byte{"other": []byte("x")}}
+	kube := fake.NewClientset(source)
+	c := &Controller{Clients: &Clients{Kube: kube}}
+	cached(t, c, true)
+	reads := func() int {
+		n := 0
+		for _, action := range kube.Actions() {
+			if action.GetVerb() == "get" && action.GetResource().Resource == "secrets" {
+				n++
+			}
+		}
+		return n
+	}
+	for range 3 {
+		if env, e := c.snapshot(context.Background(), a, s); e != nil || len(env) != 0 {
+			t.Fatal(env, e)
+		}
+	}
+	if n := reads(); n != 1 {
+		t.Fatalf("source read %d times, want 1", n)
+	}
+	s.Secrets[0].GetSecretKeyRef().Optional = false
+	if _, e := c.snapshot(context.Background(), a, s); e == nil || reads() != 1 {
+		t.Fatal("required missing key", e)
 	}
 }

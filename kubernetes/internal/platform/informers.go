@@ -2,7 +2,9 @@ package platform
 
 import (
 	"context"
+	"log/slog"
 	"slices"
+	"time"
 
 	wf "github.com/lesomnus/wafl/kubernetes/gen/wafl"
 	core "k8s.io/api/core/v1"
@@ -14,6 +16,8 @@ import (
 	appslisters "k8s.io/client-go/listers/apps/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	discoverylisters "k8s.io/client-go/listers/discovery/v1"
+	"k8s.io/client-go/metadata"
+	"k8s.io/client-go/metadata/metadatainformer"
 	"k8s.io/client-go/tools/cache"
 )
 
@@ -29,13 +33,15 @@ type caches struct {
 	replicaSets             appslisters.ReplicaSetLister
 	services                corelisters.ServiceLister
 	slices                  discoverylisters.EndpointSliceLister
-	secrets                 corelisters.SecretLister    // App sources and snapshots
+	snapshots               corelisters.SecretLister    // managed Secret snapshots
+	sources                 cache.SharedIndexInformer   // Secret metadata, never values
 	configMaps              corelisters.ConfigMapLister // system namespace
 	system                  corelisters.PodLister       // proxy and runner Pods
 	nodes                   corelisters.NodeLister
 	cluster, managed, owned informers.SharedInformerFactory
 	namespaced, runtime     informers.SharedInformerFactory
 	shared                  []cache.InformerSynced
+	metadata                metadata.Interface
 }
 
 func newCaches(c *Clients, namespace string) *caches {
@@ -48,6 +54,7 @@ func newCaches(c *Clients, namespace string) *caches {
 		owned:      informers.NewSharedInformerFactoryWithOptions(c.Kube, 0, selector(AppUID)),
 		namespaced: informers.NewSharedInformerFactoryWithOptions(c.Kube, 0, informers.WithNamespace(namespace)),
 		runtime:    informers.NewSharedInformerFactoryWithOptions(c.Kube, 0, selector(Runtime+"=wasmtime")),
+		metadata:   c.Metadata,
 	}
 	k.apps = dynamicinformer.NewFilteredDynamicInformer(c.Dynamic, Apps, "", 0, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc, "uid": func(o any) ([]string, error) {
 		return []string{string(o.(meta.Object).GetUID())}, nil
@@ -69,17 +76,40 @@ func (k *caches) startFactories(ctx context.Context) {
 }
 
 // lead starts the informers only the leader reads and waits for every cache.
+// A missing list or watch permission leaves an informer unsynced and stops
+// reconciliation, so name the ones still waiting after a while.
 func (k *caches) lead(ctx context.Context) bool {
 	deployments, replicaSets, services := k.managed.Apps().V1().Deployments(), k.managed.Apps().V1().ReplicaSets(), k.managed.Core().V1().Services()
-	endpoints, secrets := k.owned.Discovery().V1().EndpointSlices(), k.cluster.Core().V1().Secrets()
+	endpoints, snapshots := k.owned.Discovery().V1().EndpointSlices(), k.managed.Core().V1().Secrets()
 	configMaps, system, nodes := k.namespaced.Core().V1().ConfigMaps(), k.namespaced.Core().V1().Pods(), k.runtime.Core().V1().Nodes()
-	k.deployments, k.replicaSets, k.services, k.slices, k.secrets = deployments.Lister(), replicaSets.Lister(), services.Lister(), endpoints.Lister(), secrets.Lister()
+	k.deployments, k.replicaSets, k.services, k.slices, k.snapshots = deployments.Lister(), replicaSets.Lister(), services.Lister(), endpoints.Lister(), snapshots.Lister()
 	k.configMaps, k.system, k.nodes = configMaps.Lister(), system.Lister(), nodes.Lister()
+	// Apps may reference any Secret. Only identities are cached; a value is read
+	// from the API when its snapshot has to be created.
+	k.sources = metadatainformer.NewFilteredMetadataInformer(k.metadata, core.SchemeGroupVersion.WithResource("secrets"), "", 0, cache.Indexers{}, nil).Informer()
+	go k.sources.RunWithContext(ctx)
+	names := []string{"apps", "namespaces", "pods", "deployments", "replicasets", "services", "endpointslices", "secret snapshots", "configmaps", "system pods", "nodes", "secrets"}
 	synced := slices.Clip(k.shared)
-	for _, i := range []cache.SharedIndexInformer{deployments.Informer(), replicaSets.Informer(), services.Informer(), endpoints.Informer(), secrets.Informer(), configMaps.Informer(), system.Informer(), nodes.Informer()} {
+	for _, i := range []cache.SharedIndexInformer{deployments.Informer(), replicaSets.Informer(), services.Informer(), endpoints.Informer(), snapshots.Informer(), configMaps.Informer(), system.Informer(), nodes.Informer(), k.sources} {
 		synced = append(synced, i.HasSynced)
 	}
 	k.startFactories(ctx)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-done:
+		case <-ctx.Done():
+		case <-time.After(30 * time.Second):
+			waiting := []string{}
+			for i, s := range synced {
+				if !s() {
+					waiting = append(waiting, names[i])
+				}
+			}
+			slog.Error("leader caches have not synced; check list and watch permissions", "informers", waiting)
+		}
+	}()
 	return cache.WaitForCacheSync(ctx.Done(), synced...)
 }
 
@@ -145,9 +175,9 @@ func (c *Controller) watch() {
 	for _, i := range []cache.SharedIndexInformer{k.managed.Apps().V1().Deployments().Informer(), k.managed.Core().V1().Services().Informer(), k.owned.Discovery().V1().EndpointSlices().Informer()} {
 		_, _ = i.AddEventHandler(handler(c.enqueueOwner))
 	}
-	_, _ = k.cluster.Core().V1().Secrets().Informer().AddEventHandler(handler(func(s meta.Object) {
+	_, _ = k.managed.Core().V1().Secrets().Informer().AddEventHandler(handler(c.enqueueOwner))
+	_, _ = k.sources.AddEventHandler(handler(func(s meta.Object) {
 		if s.GetLabels()[Kind] == "snapshot" {
-			c.enqueueOwner(s)
 			return
 		}
 		apps, _ := k.apps.GetIndexer().ByIndex(cache.NamespaceIndex, s.GetNamespace())

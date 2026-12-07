@@ -259,7 +259,7 @@ func (c *Controller) collectSnapshots(ctx context.Context) error {
 			}
 		}
 	}
-	secrets, e := c.cache.secrets.List(labels.SelectorFromSet(labels.Set{Kind: "snapshot"}))
+	secrets, e := c.cache.snapshots.List(labels.SelectorFromSet(labels.Set{Kind: "snapshot"}))
 	if e != nil {
 		return e
 	}

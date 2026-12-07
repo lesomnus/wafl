@@ -37,6 +37,7 @@ type Controller struct {
 	RunnerTimeout                       time.Duration
 	RunnerParallel                      int
 	samples                             map[types.UID]scaleState
+	absent                              map[string]string // source Secret version known to lack a key
 	cache                               *caches
 	ready                               atomic.Bool
 	queue                               workqueue.TypedRateLimitingInterface[string]

@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -49,9 +50,10 @@ const Memory = core.ResourceName(Group + "/memory")
 var Apps = schema.GroupVersionResource{Group: Group, Version: "v1alpha1", Resource: "apps"}
 
 type Clients struct {
-	Kube    kubernetes.Interface
-	Dynamic dynamic.Interface
-	Config  *rest.Config
+	Kube     kubernetes.Interface
+	Dynamic  dynamic.Interface
+	Metadata metadata.Interface
+	Config   *rest.Config
 }
 
 func Open(kubeconfig, contextName string) (*Clients, error) {
@@ -75,7 +77,11 @@ func Open(kubeconfig, contextName string) (*Clients, error) {
 		return nil, err
 	}
 	d, err := dynamic.NewForConfig(config)
-	return &Clients{Kube: k, Dynamic: d, Config: config}, err
+	if err != nil {
+		return nil, err
+	}
+	m, err := metadata.NewForConfig(config)
+	return &Clients{Kube: k, Dynamic: d, Metadata: m, Config: config}, err
 }
 func Ptr[T any](v T) *T { return &v }
 

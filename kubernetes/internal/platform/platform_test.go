@@ -44,8 +44,8 @@ func TestSecretRotationPinsOldRevision(t *testing.T) {
 		t.Fatal(e)
 	}
 	eventually(t, "rotation not observed", func() bool {
-		s, e := c.cache.secrets.Secrets("demo").Get("database")
-		return e == nil && s.ResourceVersion == "2"
+		s, _, _ := c.cache.sources.GetIndexer().GetByKey("demo/database")
+		return s != nil && s.(*meta.PartialObjectMetadata).ResourceVersion == "2"
 	})
 	second, e := c.snapshot(context.Background(), a, s)
 	if e != nil {
