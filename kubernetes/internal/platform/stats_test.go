@@ -551,3 +551,40 @@ func TestQueuedRequestsScaleUp(t *testing.T) {
 		t.Fatalf("three waiting requests scaled to %d", r)
 	}
 }
+
+// The cold-start sequence of one connection: a waiting observer, then the
+// execution observer that admits the connection, then the waiting observer's
+// closure. The proxy reports a waiting observer's busy time only with its
+// closure, all of the wait at once; read as load over one evaluation period
+// it would scale an App serving one idle connection past one execution.
+func TestWaitingObserverClosureIsNotLoad(t *testing.T) {
+	ctx := context.Background()
+	proxy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
+	h := pullFixture(t, 1, map[string]any{"min": int64(0), "max": int64(2), "target": int64(2), "upMs": int64(500), "downMs": int64(1000), "idleMs": int64(3000)}, proxy)
+	waiting := h.observe(t, "waiting", proxy, time.Now().Add(-5*time.Second), true, nil)
+	gate := h.observe(t, "gate", proxy, time.Now(), false, nil)
+	proxy.set("first")
+	h.c.scrape(ctx)
+	proxy.set("first", gateSample{ID: B64(gate), Active: 1, Started: 1})
+	h.c.scrape(ctx)
+	if r := h.evaluate(t); r != 1 {
+		t.Fatalf("one connection scaled to %d", r)
+	}
+	if _, e := h.c.Traffic.Report(ctx, report(waiting, 10, 0, 1, 5000, true)); e != nil {
+		t.Fatal(e)
+	}
+	eventually(t, "closure not cached", func() bool {
+		items, _ := h.c.cache.traffic(labels.Set{Kind: "traffic"})
+		for _, r := range items {
+			if r.value.Activation && final(r.value) {
+				return true
+			}
+		}
+		return false
+	})
+	proxy.set("first", gateSample{ID: B64(gate), Active: 1, Started: 1, BusyMs: 1000})
+	h.c.scrape(ctx)
+	if r := h.evaluate(t); r != 1 {
+		t.Fatalf("the closed wait scaled one connection to %d", r)
+	}
+}

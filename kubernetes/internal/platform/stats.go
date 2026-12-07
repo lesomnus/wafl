@@ -341,7 +341,8 @@ func (s *scraper) apply(t *proxyTarget, stats *proxyStats, at int64) map[string]
 // scaling and scraping periods do not beat against each other. Observers
 // without an owner, and records only an older controller wrote, keep the
 // counters Report stored. Waiting observers are not in /stats; they take the
-// owner's freshness and the cold-start requests it reports for their App.
+// owner's freshness and the cold-start requests it reports for their App, and
+// no busy time.
 func (s *scraper) observations(values []*wf.Traffic, now int64) []*wf.Traffic {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -370,6 +371,10 @@ func (s *scraper) observations(values []*wf.Traffic, now int64) []*wf.Traffic {
 			o.DateSeen = uint64(max(0, t.success))
 		}
 		if v.Activation {
+			// Its stored busy time moves only on a lifecycle transition, by the
+			// whole wait at once; as a rate that is a spike, not load. While
+			// open, active already counts the waiting requests.
+			o.BusyMs = 0
 			key := v.ProxyPodUid + "/" + B64(v.App.GetId())
 			if n, open := queued[key]; open && !v.Closed && n > 0 && t != nil && t.success > 0 {
 				if reported := t.waiting[B64(v.App.GetId())]; reported > n {

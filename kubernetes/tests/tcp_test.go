@@ -117,8 +117,8 @@ func (s *suite) tcp(t *testing.T) {
 		}
 		tcpFinish(t, second)
 		time.Sleep(4 * time.Second)
-		if len(s.pods(a)) != 1 {
-			t.Fatal("idle open TCP connection did not keep exactly one execution")
+		if n := len(s.pods(a)); n != 1 {
+			t.Fatalf("idle open TCP connection kept %d executions, not exactly one", n)
 		}
 		// Roll out a new version while keeping the old connection alive.
 		patch := filepath.Join(t.TempDir(), "patch.yaml")
