@@ -745,4 +745,17 @@ wafl_proxy_stats_up{pod="wafl-proxy-1"} 0
 	if body := scrape(); body != want {
 		t.Fatalf("metrics:\n%s", body)
 	}
+	// The totals of a deleted App go with it, even while a proxy still
+	// lists its gate.
+	if e := h.dynamic.Resource(Apps).Namespace("demo").Delete(ctx, h.app.GetName(), meta.DeleteOptions{}); e != nil {
+		t.Fatal(e)
+	}
+	eventually(t, "App still cached", func() bool { return len(h.c.cache.apps.GetStore().List()) == 0 })
+	h.c.scrape(ctx)
+	h.c.stats.mu.Lock()
+	left := len(h.c.stats.apps)
+	h.c.stats.mu.Unlock()
+	if left != 0 {
+		t.Fatal("per-App totals left", left)
+	}
 }

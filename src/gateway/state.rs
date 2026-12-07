@@ -98,7 +98,9 @@ impl State {
                 gate.close();
             }
         }
-        gates.all.retain(|_, g| !g.finished());
+        // A final gate stays listed in /stats for the linger, then frees its
+        // place in the observer capacity.
+        gates.all.retain(|_, g| !g.expired());
         gates.placements.retain(|_, g| !g.closed());
         gates.waiting.retain(|_, g| !g.closed());
         *self.cache.write().unwrap() = Cache {
@@ -260,42 +262,43 @@ impl State {
     }
     /// Cumulative gate counters served from memory. Only identifiers and
     /// counters are included; App manifests, env and Secrets never reach a gate.
+    /// Every registered gate is listed, activation gates without a placement,
+    /// until it has been final for the linger. A listing that shows a gate
+    /// closed without active streams is how the controller learns it ended.
     pub fn stats(&self) -> Value {
         let gates: Vec<_> = self.gates.lock().unwrap().all.values().cloned().collect();
         let mut observers = BTreeMap::new();
         let mut waiting = BTreeMap::<(&str, &[u8]), u32>::new();
         for gate in &gates {
             let m = gate.measure();
-            match gate.placement {
-                // Report starts only after registration; an unregistered gate
-                // is not yet an observer the controller knows.
-                Some(ref placement) if m.registered => {
-                    observers.insert(
-                        gate.id.as_str(),
-                        json!({
-                            "id": gate.id,
-                            "placement": {"id": STANDARD.encode(placement)},
-                            "tenant": gate.tenant,
-                            "app": {"id": STANDARD.encode(&gate.app)},
-                            "active": m.active,
-                            "started": m.started.to_string(),
-                            "busyMs": m.busy_ms.to_string(),
-                            "closed": m.closed,
-                        }),
-                    );
+            // An unregistered gate is not yet an observer the controller knows.
+            if m.registered {
+                let mut observer = json!({
+                    "id": gate.id,
+                    "tenant": gate.tenant,
+                    "app": {"id": STANDARD.encode(&gate.app)},
+                    "active": m.active,
+                    "started": m.started.to_string(),
+                    "busyMs": m.busy_ms.to_string(),
+                    "closed": m.closed,
+                });
+                if let Some(ref placement) = gate.placement {
+                    observer["placement"] = json!({"id": STANDARD.encode(placement)});
                 }
-                Some(_) => {}
-                // Requests, not gates: every waiting gate is shared by the
-                // cold-start requests of its App.
-                None if m.waiters > 0 => {
-                    *waiting
-                        .entry((gate.tenant.as_str(), gate.app.as_slice()))
-                        .or_default() += m.waiters;
-                }
-                None => {}
+                observers.insert(gate.id.as_str(), observer);
+            }
+            // Requests, not gates: every waiting gate is shared by the
+            // cold-start requests of its App.
+            if gate.placement.is_none() && m.waiters > 0 {
+                *waiting
+                    .entry((gate.tenant.as_str(), gate.app.as_slice()))
+                    .or_default() += m.waiters;
             }
         }
         json!({
+            // 2: activation gates are listed, and a gate stays listed after it
+            // ends instead of until a Report is acknowledged.
+            "version": 2,
             "session": self.session,
             "observers": observers.into_values().collect::<Vec<_>>(),
             "apps": waiting
@@ -320,6 +323,6 @@ impl State {
             .unwrap()
             .all
             .values()
-            .all(|g| g.finished())
+            .all(|g| g.is_final())
     }
 }

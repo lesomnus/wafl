@@ -41,10 +41,11 @@ HTTP/1 keep-alive와 HTTP/2 연결 풀을 사용합니다. 풀이 다른 실행 
 
 ## 통계
 
-`--control` 주소의 `GET /stats`는 이 프로세스가 가진 관측 gate의 누적 카운터를 JSON으로 반환합니다. 프로세스 메모리에서 바로 답하며 controller나 Kubernetes API를 호출하지 않습니다. App 수신 리스너(`--listen`, `--tls-listen`, TCP 포트)와 readiness 주소에서는 제공하지 않습니다.
+`--control` 주소의 `GET /stats`는 이 프로세스가 가진 관측 gate의 누적 카운터를 JSON으로 반환합니다. 프로세스 메모리에서 바로 답하며 controller나 Kubernetes API를 호출하지 않습니다. App 수신 리스너(`--listen`, `--tls-listen`, TCP 포트)와 readiness 주소에서는 제공하지 않습니다. 이 리스너는 종료가 시작돼도 닫지 않고 프로세스가 끝날 때까지 답합니다. leader는 drain이 끝난 gate를 여기서 읽고 관측을 닫습니다.
 
 ```json
 {
+  "version": 2,
   "session": "6f1c0a2e-3d4b-4c5d-8e9f-0a1b2c3d4e5f",
   "observers": [
     {
@@ -56,6 +57,15 @@ HTTP/1 keep-alive와 HTTP/2 연결 풀을 사용합니다. 풀이 다른 실행 
       "started": "4",
       "busyMs": "717885",
       "closed": false
+    },
+    {
+      "id": "AZQx...DQ==",
+      "tenant": "demo",
+      "app": {"id": "AZQx...Cg=="},
+      "active": 1,
+      "started": "1",
+      "busyMs": "1520",
+      "closed": false
     }
   ],
   "apps": [
@@ -64,9 +74,10 @@ HTTP/1 keep-alive와 HTTP/2 연결 풀을 사용합니다. 풀이 다른 실행 
 }
 ```
 
+- `version`: 응답 형식입니다. 2부터 기동 gate를 나열하고, 끝난 gate를 5초 동안 남겨 둡니다.
 - `session`: 프록시 프로세스마다 새로 만드는 UUID입니다. 재시작하면 바뀌고 모든 카운터가 0부터 다시 시작합니다. 소비자는 (`session`, observer `id`)를 시계열 키로 쓰고, 증가량은 같은 키 안에서만 계산합니다. 관측 등록(`TrafficService.Add`)의 `session`은 지금처럼 gate마다 따로 만들며 이 값과 다릅니다.
-- `observers`: 등록을 마친 실행별 gate입니다. `id`는 `TrafficService.Add`의 Traffic ID, `placement.id`·`app.id`는 base64 ID, `tenant`는 라우팅의 tenant입니다. `active`·`started`·`busyMs`·`closed`는 `TrafficService.Report`와 같은 계산과 표기(64비트 값은 문자열)를 씁니다. `busyMs`는 읽는 시점까지 적분한 값이므로 마지막 Report 값 이상입니다. 종료가 확인된 gate는 목록에서 빠집니다.
-- `apps`: App별 cold-start 대기 **요청** 수입니다(대기 관측 수가 아님). 대기 요청이 없는 App은 나오지 않습니다. 대기 요청과 대기 관측은 `observers`에 포함하지 않습니다.
+- `observers`: 등록을 마친 gate입니다. 실행별 gate에는 `placement`가 있고, App의 cold-start 대기 요청이 함께 쓰는 기동 gate에는 없습니다. `id`는 `TrafficService.Add`의 Traffic ID, `placement.id`·`app.id`는 base64 ID, `tenant`는 라우팅의 tenant입니다. `active`는 지금 전달 중인 요청·연결 수(기동 gate는 대기 요청이 있는 동안 1), `started`는 시작한 수, `busyMs`는 읽는 시점까지 `active`를 적분한 값입니다. 64비트 값은 문자열입니다. `closed`이고 `active`가 0인 gate는 끝난 것이며 다시 열리지 않습니다. 끝난 gate는 5초 동안 목록에 남은 뒤 빠지고, 그때 관측 gate 상한(4096개)에서도 빠집니다. controller의 확인을 기다리지 않습니다.
+- `apps`: App별 cold-start 대기 **요청** 수입니다(기동 gate 수가 아님). 대기 요청이 없는 App은 나오지 않습니다.
 
 응답에는 ID와 카운터만 있고 App manifest·환경 변수·Secret은 없습니다. 다만 App별 부하가 드러나므로 controller만 접근하게 합니다. 설치 매니페스트는 proxy 컨테이너에 `control` 포트(8085)를 열기만 하고 Service로 공개하지 않습니다. NetworkPolicy를 지원하는 CNI에서는 다음처럼 제한할 수 있습니다. Pod을 고르는 정책은 나열하지 않은 수신을 모두 막으므로 App 포트와 readiness 포트도 함께 허용합니다. TLS 리스너를 쓰면 그 포트도 추가합니다.
 
@@ -88,12 +99,14 @@ spec:
       ports: [{port: control}]
 ```
 
-leader controller가 이 응답을 1초마다 읽어 증감을 평가합니다([부하 수집](controller.md#부하-수집)). controller에서 이 포트로 가는 연결이 막히면 이 프록시가 소유한 열린 관측이 있는 App은 줄어들지 않습니다. 프록시는 아직 Report도 보내지만 controller는 closed이고 활성 0인 마지막 보고만 저장합니다. 읽은 부하는 controller의 [`/metrics`](controller.md#메트릭)로 볼 수 있습니다.
+leader controller가 이 응답을 1초마다 읽어 증감을 평가합니다([부하 수집](controller.md#부하-수집)). 프록시는 등록 뒤 controller에 아무것도 보내지 않습니다(`TrafficService.Report`를 쓰지 않습니다). 그래서 controller에서 이 포트로 가는 연결이 막히면 이 프록시의 관측은 닫히지 않고, 그 실행은 회수되지 않으며 App은 줄어들지 않습니다. 읽은 부하는 controller의 [`/metrics`](controller.md#메트릭)로 볼 수 있습니다.
 
 ## 종료와 장애
 
-경로에서 빠진 실행은 신규 수신을 차단하고 기존 스트림이 끝난 후 `/stats`에 `closed=true, active=0`으로 나오며, 같은 내용을 Report로도 보냅니다. leader controller가 둘 중 먼저 확인한 것으로 관측을 닫고 controller/provider는 그 뒤 예약을 회수합니다([닫힘](controller.md#닫힘)).
+경로 snapshot에서 빠진 실행의 gate는 프록시가 스스로 닫아 신규 수신을 차단하고, 기존 스트림이 끝나면 `/stats`에 `closed=true, active=0`으로 나옵니다. leader controller가 이를 읽고 관측을 닫으며 controller/provider는 그 뒤 예약을 회수합니다([닫힘](controller.md#닫힘)).
 
-snapshot을 5초 이상 갱신하지 못하면 신규 요청·연결을 거절합니다. 이미 전달 중인 스트림은 계속 처리합니다. readiness 주소도 이때 503을 반환합니다. 정상 종료는 신규 수신을 차단하고 기존 작업을 기다립니다. `--drain-seconds`가 지나면 남은 HTTP/gRPC 스트림과 TCP 연결을 종료하고 관측 종료를 보고할 시간을 둡니다. Pod의 `terminationGracePeriodSeconds`는 이 시간보다 5초 이상 길게 설정합니다. 강제 종료 또는 API 장애로 보고가 남으면 기존의 `wafl traffic close ID --withdrawn` 복구 계약을 사용합니다. heartbeat 만료를 포트 재사용 증거로 사용하지 않습니다. 프록시 Pod 객체가 지워지면 그 Pod가 소유한 관측 기록도 지워지고 실행 회수가 진행됩니다. 같은 Pod 안에서 컨테이너만 재시작하면 Pod 객체가 남습니다. 이전 프로세스의 관측은 새 프로세스의 `/stats`에 나오지 않으므로 leader가 닫습니다([닫힘](controller.md#닫힘)). 관측 기록 형식은 [controller 문서](controller.md#관측-기록)에 있습니다.
+프록시는 등록이 끝난 관측을 다시 묻지 않으므로 운영자가 관측을 닫아도 스트림이 끝날 때까지 알지 못합니다. 그래서 controller는 소유 프록시 Pod가 남아 있는 관측의 `wafl traffic close ID --withdrawn`을 거절합니다. 멈춘 프록시의 실행을 풀려면 그 프록시 Pod를 지웁니다. Pod 객체가 지워지면 그 Pod가 소유한 관측은 닫힌 것으로 보고 수거됩니다.
+
+snapshot을 5초 이상 갱신하지 못하면 신규 요청·연결을 거절합니다. 이미 전달 중인 스트림은 계속 처리합니다. readiness 주소도 이때 503을 반환합니다. 정상 종료는 신규 수신을 차단하고 기존 작업을 기다립니다. `--drain-seconds`가 지나면 남은 HTTP/gRPC 스트림과 TCP 연결을 종료합니다. 그 뒤 프로세스는 4초 더 남아 `/stats`로 끝난 gate를 보여 줍니다. Pod의 `terminationGracePeriodSeconds`는 `--drain-seconds`보다 5초 이상 길게 설정합니다. 강제 종료로 gate가 끝난 것을 보이지 못하면 프록시 Pod 객체 삭제가 회수 근거가 됩니다. heartbeat 만료를 포트 재사용 증거로 사용하지 않습니다. 프록시 Pod 객체가 지워지면 그 Pod가 소유한 관측 기록도 지워지고 실행 회수가 진행됩니다. 같은 Pod 안에서 컨테이너만 재시작하면 Pod 객체가 남습니다. 이전 프로세스의 관측은 새 프로세스의 `/stats`에 나오지 않으므로 leader가 닫습니다([닫힘](controller.md#닫힘)). 관측 기록 형식은 [controller 문서](controller.md#관측-기록)에 있습니다.
 
 프록시를 여러 replica로 배포할 수 있습니다. 각 replica는 자기 연결과 관측 gate를 소유하며 controller는 관측을 합산합니다. 열린 TCP 연결을 다른 프록시로 이동하지는 않습니다.

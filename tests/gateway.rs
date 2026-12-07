@@ -40,6 +40,8 @@ struct Mock {
     available: AtomicBool,
     wakes: AtomicUsize,
     calls: AtomicUsize,
+    /// Report calls; a proxy no longer sends any.
+    reports: AtomicUsize,
     /// App whose waiting registrations are refused as a full activation queue.
     refused: Option<Vec<u8>>,
 }
@@ -109,12 +111,7 @@ async fn traffic(
         return (StatusCode::NOT_FOUND, Json(json!({})));
     };
     if method == "Report" {
-        if record["closed"] == true && record["active"] == 0 {
-            assert_eq!(body["active"], 0, "a closed gate reopened");
-        }
-        for key in ["sequence", "active", "started", "busyMs", "closed"] {
-            record[key] = body[key].clone();
-        }
+        s.reports.fetch_add(1, Ordering::SeqCst);
     }
     (StatusCode::OK, Json(record.clone()))
 }
@@ -141,36 +138,51 @@ async fn stats(client: &reqwest::Client, control: SocketAddr) -> Value {
     // Identifiers and counters only: no manifests, env or Secrets.
     let mut keys: Vec<_> = stats.as_object().unwrap().keys().cloned().collect();
     keys.sort();
-    assert_eq!(keys, ["apps", "observers", "session"]);
+    assert_eq!(keys, ["apps", "observers", "session", "version"]);
+    assert_eq!(stats["version"], 2);
     for observer in stats["observers"].as_array().unwrap() {
         let mut keys: Vec<_> = observer.as_object().unwrap().keys().cloned().collect();
         keys.sort();
-        assert_eq!(
-            keys,
-            [
-                "active",
-                "app",
-                "busyMs",
-                "closed",
-                "id",
-                "placement",
-                "started",
-                "tenant"
-            ]
-        );
+        // Activation gates have no placement.
+        let mut want = vec![
+            "active", "app", "busyMs", "closed", "id", "started", "tenant",
+        ];
+        if observer.get("placement").is_some() {
+            want.push("placement");
+            want.sort();
+        }
+        assert_eq!(keys, want);
     }
     stats
 }
-// The stats observer for a placement must equal the last recorded Report.
-fn reported(s: &Mock, stats: &Value, placement: &[u8]) -> Option<(Value, Value)> {
-    let observer = stats["observers"]
+// The listed gates of a placement.
+fn listed(stats: &Value, placement: &[u8]) -> Vec<Value> {
+    stats["observers"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|o| o["placement"]["id"] == STANDARD.encode(placement) && o["closed"] == false)?
-        .clone();
-    let record = s.observations.lock().unwrap()[observer["id"].as_str().unwrap()].clone();
-    Some((observer, record))
+        .filter(|o| o["placement"]["id"] == STANDARD.encode(placement))
+        .cloned()
+        .collect()
+}
+// The open listed gate of a placement.
+fn open_gate(stats: &Value, placement: &[u8]) -> Option<Value> {
+    listed(stats, placement)
+        .into_iter()
+        .find(|o| o["closed"] == false)
+}
+// The listed activation gates of an App.
+fn activation(stats: &Value, app: &[u8]) -> Vec<Value> {
+    stats["observers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o.get("placement").is_none() && o["app"]["id"] == STANDARD.encode(app))
+        .cloned()
+        .collect()
+}
+fn busy(v: &Value) -> u64 {
+    v["busyMs"].as_str().unwrap().parse().unwrap()
 }
 async fn until(mut condition: impl AsyncFnMut() -> bool) {
     for _ in 0..100 {
@@ -245,6 +257,7 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
         available: AtomicBool::new(true),
         wakes: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
+        reports: AtomicUsize::new(0),
         refused: None,
     });
     let backend_state = s.clone();
@@ -437,6 +450,16 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
         .unwrap();
     assert_ne!(response.headers()["x-connection"], first);
     response.bytes().await.unwrap();
+    // The placement that left the routes closed its gate by itself, with no
+    // answer from the controller, and admitted nothing more.
+    let left = listed(&stats(&client, control_listen).await, &id(11, 1));
+    assert!(
+        left.len() == 1
+            && left[0]["closed"] == true
+            && left[0]["active"] == 0
+            && left[0]["started"] == "3",
+        "{left:?}"
+    );
     let before = s.calls.load(Ordering::SeqCst);
     let _ = client
         .post(format!("{url}/fail"))
@@ -449,23 +472,16 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
         before + 1,
         "proxy replayed a failed request"
     );
-    // After requests end, the counters equal what Report last sent.
+    // After requests end, the listing carries the counters.
     until(async || {
         let stats = stats(&client, control_listen).await;
-        reported(&s, &stats, &id(11, 3)).is_some_and(|(o, r)| {
-            o["active"] == 0
-                && r["active"] == 0
-                && o["started"] == "2"
-                && ["started", "busyMs", "closed", "active"]
-                    .iter()
-                    .all(|k| o[*k] == r[*k])
-        })
+        open_gate(&stats, &id(11, 3)).is_some_and(|o| o["active"] == 0 && o["started"] == "2")
     })
     .await;
     let first_stats = stats(&client, control_listen).await;
     let session = first_stats["session"].as_str().unwrap().to_owned();
     assert!(uuid::Uuid::parse_str(&session).is_ok());
-    let (observer, _) = reported(&s, &first_stats, &id(11, 3)).unwrap();
+    let observer = open_gate(&first_stats, &id(11, 3)).unwrap();
     assert_eq!(observer["tenant"], "default");
     assert_eq!(observer["app"]["id"], STANDARD.encode(id(10, 1)));
     // The statistics are never served on App-facing or health listeners.
@@ -503,11 +519,9 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
     s.routes.lock().unwrap().routes[1].suspended = true;
     s.routes.lock().unwrap().routes[1].targets.clear();
     until(async || {
-        s.observations.lock().unwrap().values().any(|v| {
-            v["placement"]["id"] == STANDARD.encode(id(11, 2))
-                && v["closed"] == true
-                && v["active"] == 1
-        })
+        listed(&stats(&client, control_listen).await, &id(11, 2))
+            .iter()
+            .any(|v| v["closed"] == true && v["active"] == 1)
     })
     .await;
     stream.write_all(b"binary\x00\xff").await.unwrap();
@@ -518,12 +532,11 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
         .unwrap()
         .unwrap();
     assert_eq!(output, b"binary\x00\xffdone\n");
+    // Once its streams end, the gate is listed final for the leader to read.
     until(async || {
-        s.observations.lock().unwrap().values().any(|v| {
-            v["placement"]["id"] == STANDARD.encode(id(11, 2))
-                && v["closed"] == true
-                && v["active"] == 0
-        })
+        listed(&stats(&client, control_listen).await, &id(11, 2))
+            .iter()
+            .any(|v| v["closed"] == true && v["active"] == 0)
     })
     .await;
     let (mut h2, connection) = h2::client::handshake(TcpStream::connect(listen).await.unwrap())
@@ -546,11 +559,9 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
     assert_eq!(deadline.headers()["grpc-status"], "4");
     let waiting_app = STANDARD.encode(id(10, 4));
     until(async || {
-        s.observations
-            .lock()
-            .unwrap()
-            .values()
-            .any(|v| v["app"]["id"] == waiting_app && v["closed"] == true && v["active"] == 0)
+        activation(&stats(&client, control_listen).await, &id(10, 4))
+            .iter()
+            .any(|v| v["closed"] == true && v["active"] == 0)
     })
     .await;
     let request = http::Request::builder()
@@ -561,11 +572,9 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
         .unwrap();
     let (cancelled, mut cancel_stream) = h2.send_request(request, true).unwrap();
     until(async || {
-        s.observations
-            .lock()
-            .unwrap()
-            .values()
-            .any(|v| v["app"]["id"] == waiting_app && v["active"] == 1 && v["closed"] == false)
+        activation(&stats(&client, control_listen).await, &id(10, 4))
+            .iter()
+            .any(|v| v["active"] == 1 && v["closed"] == false)
     })
     .await;
     let waiting = stats(&client, control_listen).await;
@@ -578,17 +587,15 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|o| o["app"]["id"] != waiting_app),
-        "a waiting request was reported as an observer"
+            .filter(|o| o["app"]["id"] == waiting_app)
+            .all(|o| o.get("placement").is_none()),
+        "a waiting request was listed with a placement"
     );
     cancel_stream.send_reset(h2::Reason::CANCEL);
     drop(cancelled);
     until(async || {
-        s.observations
-            .lock()
-            .unwrap()
-            .values()
-            .filter(|v| v["app"]["id"] == waiting_app)
+        activation(&stats(&client, control_listen).await, &id(10, 4))
+            .iter()
             .all(|v| v["closed"] == true && v["active"] == 0)
     })
     .await;
@@ -607,26 +614,11 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
             .send()
             .await
     });
-    until(async || {
-        s.observations
-            .lock()
-            .unwrap()
-            .values()
-            .any(|v| v["placement"]["id"] == STANDARD.encode(id(11, 3)) && v["active"] == 1)
-    })
-    .await;
-    // During a request, busy time keeps integrating past the last Report.
+    // During a request, busy time keeps integrating.
     until(async || {
         let stats = stats(&client, control_listen).await;
-        reported(&s, &stats, &id(11, 3)).is_some_and(|(o, r)| {
-            let busy = |v: &Value| v["busyMs"].as_str().unwrap().parse::<u64>().unwrap();
-            o["active"] == 1
-                && ["started", "closed", "active"]
-                    .iter()
-                    .all(|k| o[*k] == r[*k])
-                && busy(&o) >= busy(&r)
-                && busy(&r) > busy(&observer)
-        })
+        open_gate(&stats, &id(11, 3))
+            .is_some_and(|o| o["active"] == 1 && busy(&o) > busy(&observer) + 200)
     })
     .await;
     assert_eq!(stats(&client, control_listen).await["session"], session);
@@ -653,19 +645,24 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
         .args(["-TERM", &proxy.0.id().to_string()])
         .status()
         .unwrap();
+    // Shutdown stops every App-facing listener, but /stats keeps answering:
+    // the leader learns from it that the drained gates ended.
+    until(async || {
+        let stats = stats(&client, control_listen).await;
+        stats["observers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|o| o["closed"] == true && o["active"] == 0)
+            && !listed(&stats, &id(11, 3)).is_empty()
+    })
+    .await;
     until(async || proxy.0.try_wait().unwrap().is_some()).await;
     assert!(
         held.await.unwrap().is_err(),
         "overdue HTTP stream survived proxy drain"
     );
-    assert!(
-        s.observations
-            .lock()
-            .unwrap()
-            .values()
-            .all(|v| v["closed"] == true && v["active"] == 0),
-        "normal shutdown left open observers"
-    );
+    assert_eq!(s.reports.load(Ordering::SeqCst), 0, "the proxy sent Report");
 }
 
 fn send(
@@ -741,6 +738,7 @@ async fn cold_start_burst_shares_one_waiting_observer() {
         available: AtomicBool::new(true),
         wakes: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
+        reports: AtomicUsize::new(0),
         refused: Some(refused.clone()),
     });
     let control = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -786,7 +784,8 @@ async fn cold_start_burst_shares_one_waiting_observer() {
             .is_ok_and(|r| r.status() == 200)
     })
     .await;
-    let observers = |app: &[u8]| -> Vec<Value> {
+    // Registrations the controller received.
+    let registrations = |app: &[u8]| -> Vec<Value> {
         s.observations
             .lock()
             .unwrap()
@@ -803,6 +802,7 @@ async fn cold_start_burst_shares_one_waiting_observer() {
             .find(|a| a["app"]["id"] == STANDARD.encode(&burst))
             .map_or(0, |a| a["waiting"].as_u64().unwrap())
     };
+    let gates = async |app: &[u8]| activation(&stats(&client, control_listen).await, app);
     let open = |v: &Value| v["active"] == 1 && v["closed"] == false;
     let (mut h2, connection) = h2::client::handshake(TcpStream::connect(listen).await.unwrap())
         .await
@@ -813,11 +813,12 @@ async fn cold_start_burst_shares_one_waiting_observer() {
     let (second, _) = send(&mut h2, "burst.test", false, None);
     let (third, _) = send(&mut h2, "burst.test", false, None);
     until(async || queued().await == 3).await;
-    // Wake repeats and the observer reports while the requests wait.
+    // Wake repeats while the requests wait.
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    let waiting = observers(&burst);
+    let waiting = registrations(&burst);
     assert_eq!(waiting.len(), 1, "one observer per request: {waiting:?}");
-    assert!(open(&waiting[0]), "{:?}", waiting[0]);
+    let waiting = gates(&burst).await;
+    assert!(waiting.len() == 1 && open(&waiting[0]), "{waiting:?}");
     assert!(s.wakes.load(Ordering::SeqCst) >= 1);
 
     // Over the limit, and as the controller's refusal is answered.
@@ -841,8 +842,19 @@ async fn cold_start_burst_shares_one_waiting_observer() {
             )
         )
     );
-    assert!(!observers(&refused).is_empty());
-    assert_eq!(observers(&burst).len(), 1, "a refused request registered");
+    assert!(!registrations(&refused).is_empty());
+    assert!(
+        gates(&refused)
+            .await
+            .iter()
+            .all(|v| v["closed"] == true && v["active"] == 0),
+        "a refused gate was listed open"
+    );
+    assert_eq!(
+        registrations(&burst).len(),
+        1,
+        "a refused request registered"
+    );
     assert_eq!(queued().await, 3);
 
     // A cancelled request leaves the queue; the others keep the observer.
@@ -850,10 +862,10 @@ async fn cold_start_burst_shares_one_waiting_observer() {
     drop(first);
     until(async || queued().await == 2).await;
     tokio::time::sleep(Duration::from_millis(600)).await;
-    assert!(open(&observers(&burst)[0]));
+    assert!(open(&gates(&burst).await[0]));
     let (fourth, _) = send(&mut h2, "burst.test", false, None);
     until(async || queued().await == 3).await;
-    assert_eq!(observers(&burst).len(), 1);
+    assert_eq!(registrations(&burst).len(), 1);
 
     s.routes.lock().unwrap().routes[0].targets = vec![RouteTarget {
         placement: id(11, 7),
@@ -864,7 +876,7 @@ async fn cold_start_burst_shares_one_waiting_observer() {
         assert_eq!(answer(response).await.0, 200);
     }
     until(async || {
-        let waiting = observers(&burst);
+        let waiting = gates(&burst).await;
         waiting.len() == 1 && waiting[0]["active"] == 0 && waiting[0]["closed"] == true
     })
     .await;
@@ -874,12 +886,16 @@ async fn cold_start_burst_shares_one_waiting_observer() {
     s.routes.lock().unwrap().routes[0].targets.clear();
     tokio::time::sleep(Duration::from_millis(750)).await;
     let (late, _) = send(&mut h2, "burst.test", true, Some("700m"));
-    until(async || observers(&burst).len() == 2).await;
+    until(async || registrations(&burst).len() == 2).await;
     assert_eq!(answer(late).await.1.as_deref(), Some("4"));
     until(async || {
-        observers(&burst)
+        gates(&burst)
+            .await
             .iter()
             .all(|v| v["active"] == 0 && v["closed"] == true)
     })
     .await;
+    // Final gates leave the listing after the linger, without any answer.
+    until(async || gates(&burst).await.is_empty()).await;
+    assert_eq!(s.reports.load(Ordering::SeqCst), 0, "the proxy sent Report");
 }

@@ -77,7 +77,7 @@ App의 manifest, readiness, secret source 변경은 Deployment의 Pod template�
 
 readiness를 생략하면 TCP listen을 확인합니다. HTTP path 또는 gRPC Health service를 지정하면 앱 준비 상태를 확인합니다. gRPC 예시는 `readiness: {grpc: ""}`입니다. 빈 service 이름은 gRPC Health의 전체 서버 상태입니다.
 
-삭제되는 Pod는 새 요청을 받지 않고 기존 요청·스트림을 마무리합니다. 종료 유예 시간이 지나면 runner의 `Halt`가 실행을 종료하지만 **주소 예약은 유지**합니다. 모든 gateway observer가 닫혔고 활성 요청이 0임을 확인한 뒤 `Release`와 `Erase`를 수행합니다. 누락된 heartbeat는 연결 종료의 증거로 사용하지 않습니다. 관측이 유실되면 Pod finalizer 또는 실행 receipt가 남을 수 있으며, 해당 gateway와 연결이 실제로 종료됐음을 확인한 뒤 `wafl traffic close ID --withdrawn`으로 회수합니다. 관측을 등록한 프록시 Pod 객체가 지워지면 그 관측 기록은 Kubernetes가 지우므로 따로 닫지 않아도 됩니다.
+삭제되는 Pod는 새 요청을 받지 않고 기존 요청·스트림을 마무리합니다. 종료 유예 시간이 지나면 runner의 `Halt`가 실행을 종료하지만 **주소 예약은 유지**합니다. 모든 gateway observer가 닫혔고 활성 요청이 0임을 확인한 뒤 `Release`와 `Erase`를 수행합니다. 누락된 heartbeat는 연결 종료의 증거로 사용하지 않습니다. 관측을 등록한 프록시가 멈추면 Pod finalizer 또는 실행 receipt가 남을 수 있습니다. 그 프록시 Pod를 지우면 Kubernetes가 그 Pod가 소유한 관측 기록을 지우고 회수가 진행됩니다. 소유 프록시 Pod가 남아 있는 관측은 `wafl traffic close ID --withdrawn`으로 닫을 수 없습니다. 이 명령은 owner가 없는 이전 관측에만 쓰며, 해당 gateway와 연결이 실제로 종료됐음을 확인한 뒤 사용합니다.
 
 Pingora proxy은 준비된 guest socket으로 직접 요청을 전달합니다. App용 ClusterIP Service도 Pingora proxy을 통해 같은 관측 경로를 사용합니다. 정상 실행 중인 앱에 대한 요청마다 Kubernetes API를 호출하지 않습니다. guest 주소로 직접 요청하면 이 drain 계약에 포함되지 않으므로 플랫폼 앱 트래픽은 gateway 또는 App Service를 사용해야 합니다.
 
