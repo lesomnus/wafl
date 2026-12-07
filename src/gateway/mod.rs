@@ -1,5 +1,6 @@
 //! WAFL's Pingora data plane. Controllers publish candidates; persisted Traffic
 //! gates authorize forwarding and fence reuse until every stream has finished.
+//! The leader controller reads each gate's counters and its end from `/stats`.
 mod control;
 mod http;
 mod state;
@@ -36,6 +37,7 @@ pub struct Options {
     #[arg(long, default_value = "0.0.0.0:8084")]
     pub health: SocketAddr,
     /// Controller-only statistics (`GET /stats`); never an App-facing port.
+    /// It keeps answering after shutdown starts, until the process exits.
     #[arg(long, default_value = "0.0.0.0:8085")]
     pub control: SocketAddr,
     /// Bind the platform TCP port pool (10000..10015) on this address.
@@ -91,7 +93,7 @@ impl BackgroundService for Updates {
         }
         if !self.state.drained() {
             log::error!(
-                "proxy stopped with unacknowledged observers; retain reservations until explicit Traffic recovery"
+                "proxy stopped with open observers; their executions are released once this Pod object is deleted"
             );
         }
     }
@@ -196,14 +198,10 @@ pub fn serve(options: Options) -> Result<()> {
     health.threads = Some(1);
     health.add_tcp(&options.health.to_string());
     server.add_service(health);
-    let mut control = Service::new(
-        "WAFL control".into(),
-        stats::Stats {
-            state: state.clone(),
-        },
+    let control = background_service(
+        "WAFL control",
+        stats::Stats::bind(state.clone(), options.control)?,
     );
-    control.threads = Some(1);
-    control.add_tcp(&options.control.to_string());
     server.add_service(control);
     if !options.http_only {
         let mut tcp = Service::new(

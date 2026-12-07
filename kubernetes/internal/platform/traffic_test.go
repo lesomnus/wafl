@@ -291,17 +291,58 @@ func TestLeaderDeletesLegacyTrafficRecords(t *testing.T) {
 // A stored status carries only lifecycle facts.
 func TestObserverStatusHasNoCounters(t *testing.T) {
 	p, proxy := execution(), proxyPod("33333333-3333-4333-8333-333333333333")
-	service, _, d := trafficFixture(p, proxy)
+	service, k, d := trafficFixture(p, proxy)
 	id := ID(13, "gate")
 	if _, e := service.Add(context.Background(), addRequest(id, p, proxy)); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := service.Close(context.Background(), connect.NewRequest(&wf.TrafficCloseRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: id}}, Withdrawn: true})); e != nil {
+	if e := k.CoreV1().Pods("wafl-system").Delete(context.Background(), proxy.Name, meta.DeleteOptions{}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := service.Close(context.Background(), closeRequest(id)); e != nil {
 		t.Fatal(e)
 	}
 	o, _ := d.Resource(Observers).Namespace("wafl-system").Get(context.Background(), trafficName(id), meta.GetOptions{})
 	status, _, _ := unstructured.NestedMap(o.Object, "status")
 	if len(status) != 3 || status["closed"] != true || status["draining"] != true || status["closedAt"] == nil {
 		t.Fatal("status", status)
+	}
+}
+
+func closeRequest(id []byte) *connect.Request[wf.TrafficCloseRequest] {
+	return connect.NewRequest(&wf.TrafficCloseRequest{Ref: &wf.TrafficRef{Key: &wf.TrafficRef_Id{Id: id}}, Withdrawn: true})
+}
+
+// A proxy keeps admitting streams under its observer until the execution
+// leaves its routes, so an operator may not close an observer whose proxy
+// Pod still exists, even while that Pod terminates. Only the API is read.
+func TestCloseRefusesLiveOwner(t *testing.T) {
+	ctx := context.Background()
+	p, proxy := execution(), proxyPod("33333333-3333-4333-8333-333333333333")
+	proxy.DeletionTimestamp = &meta.Time{Time: time.Now()}
+	service, k, d := trafficFixture(p, proxy)
+	owned := putObserver(t, d, p, "owned", proxy, nil)
+	_, e := service.Close(ctx, closeRequest(owned))
+	if connect.CodeOf(e) != connect.CodeFailedPrecondition || !strings.Contains(e.Error(), "delete its Pod") {
+		t.Fatal("closed an observer of a live proxy", e)
+	}
+	if r, _ := service.get(ctx, owned); r.value.Closed {
+		t.Fatal("refused close was stored")
+	}
+	// A Pod with the same name but another UID is a different proxy.
+	stale := proxyPod("44444444-4444-4444-8444-444444444444")
+	replaced := putObserver(t, d, p, "replaced", stale, nil)
+	if r, e := service.Close(ctx, closeRequest(replaced)); e != nil || !r.Msg.Closed {
+		t.Fatal("owner replaced", r, e)
+	}
+	ownerless := putObserver(t, d, p, "ownerless", nil, nil)
+	if r, e := service.Close(ctx, closeRequest(ownerless)); e != nil || !r.Msg.Closed {
+		t.Fatal("ownerless", r, e)
+	}
+	if e := k.CoreV1().Pods("wafl-system").Delete(ctx, proxy.Name, meta.DeleteOptions{}); e != nil {
+		t.Fatal(e)
+	}
+	if r, e := service.Close(ctx, closeRequest(owned)); e != nil || !r.Msg.Closed || !r.Msg.Draining {
+		t.Fatal("owner gone", r, e)
 	}
 }

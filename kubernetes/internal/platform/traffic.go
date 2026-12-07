@@ -389,11 +389,38 @@ func (t *Traffic) Report(ctx context.Context, r *connect.Request[wf.TrafficRepor
 	}
 	return connect.NewResponse(record.value), nil
 }
+
+// errLiveOwner refuses an administrative close of an observer whose proxy
+// Pod still exists. That proxy keeps admitting streams under the observer
+// until the execution leaves its routes, and closes it itself once they end.
+var errLiveOwner = errors.New("the proxy closes its own observers; to release a stuck proxy, delete its Pod")
+
+// Close records an operator's confirmation that an observer and its streams
+// ended. The owner Pod is read from the API: a Pod that is terminating still
+// serves its streams, and a cache could miss a Pod that exists.
 func (t *Traffic) Close(ctx context.Context, r *connect.Request[wf.TrafficCloseRequest]) (*connect.Response[wf.Traffic], error) {
 	if !r.Msg.Withdrawn {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("withdrawn confirmation is required"))
 	}
-	record, e := t.update(ctx, r.Msg.GetRef().GetId(), nil, func(r *trafficRecord) {
+	stored, e := t.get(ctx, r.Msg.GetRef().GetId())
+	if e != nil {
+		return nil, e
+	}
+	if !stored.final() {
+		for _, o := range stored.observer.GetOwnerReferences() {
+			if o.APIVersion != "v1" || o.Kind != "Pod" {
+				continue
+			}
+			gone, e := t.ownerGone(ctx, o)
+			if e != nil {
+				return nil, rpcError(e)
+			}
+			if !gone {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, errLiveOwner)
+			}
+		}
+	}
+	record, e := t.update(ctx, r.Msg.GetRef().GetId(), stored.observer, func(r *trafficRecord) {
 		r.value.Draining = true
 		closeRecord(r)
 	})
@@ -447,11 +474,9 @@ func (t *Traffic) drained(ctx context.Context, uid string) (bool, error) {
 				continue
 			}
 			if _, seen := gone[o.UID]; !seen {
-				p, e := t.Clients.Kube.CoreV1().Pods(t.Namespace).Get(ctx, o.Name, meta.GetOptions{})
-				if e != nil && !apierrors.IsNotFound(e) {
+				if gone[o.UID], e = t.ownerGone(ctx, o); e != nil {
 					return false, e
 				}
-				gone[o.UID] = e != nil || p.UID != o.UID
 			}
 			if owned = true; !gone[o.UID] {
 				return false, nil
@@ -462,6 +487,19 @@ func (t *Traffic) drained(ctx context.Context, uid string) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// ownerGone reads an owner proxy Pod from the API. It is gone when no Pod
+// has its name and UID; a terminating Pod still exists.
+func (t *Traffic) ownerGone(ctx context.Context, o meta.OwnerReference) (bool, error) {
+	p, e := t.Clients.Kube.CoreV1().Pods(t.Namespace).Get(ctx, o.Name, meta.GetOptions{})
+	if apierrors.IsNotFound(e) {
+		return true, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	return p.UID != o.UID, nil
 }
 func (t *Traffic) all(ctx context.Context, uid string) ([]*trafficRecord, error) {
 	return t.list(ctx, Kind+"=traffic,"+AppUID+"="+uid)

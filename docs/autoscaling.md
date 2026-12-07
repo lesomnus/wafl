@@ -46,4 +46,4 @@ WAFL proxy는 실행별 gate에서 활성 요청·시작 횟수·누적 요청 �
 
 gRPC는 `manifest.protocol: h2c`와 필요한 경우 `readiness.grpc`를 지정합니다. 스트림은 닫힐 때까지 활성 요청입니다. `grpc-timeout`과 HTTP/2 클라이언트 취소도 첫 요청 대기에 적용합니다. 대기 한도 초과는 HTTP 429/gRPC RESOURCE_EXHAUSTED, 기동 제한은 HTTP 504/gRPC DEADLINE_EXCEEDED입니다. 전달을 시작한 앱 요청을 자동 재전송하지 않습니다.
 
-축소·rolling update·삭제 모두 gateway가 새 요청을 막고 기존 연결이 끝났음을 보고한 뒤 포트를 회수합니다. 유예 시간이 끝나면 WASM 실행은 종료하지만 주소 예약은 관측 확인까지 유지합니다. 관측 heartbeat가 끊기면 자동 축소/회수는 보수적으로 멈출 수 있습니다. 실제 gateway 프로세스와 연결 종료를 확인한 뒤 `wafl traffic list`, `wafl traffic close ID --withdrawn`을 사용합니다.
+축소·rolling update·삭제 모두 gateway가 새 요청을 막고 기존 연결이 끝났음을 보고한 뒤 포트를 회수합니다. 유예 시간이 끝나면 WASM 실행은 종료하지만 주소 예약은 관측 확인까지 유지합니다. leader가 gateway의 `/stats`를 읽지 못하면 자동 축소/회수는 보수적으로 멈춥니다. 멈춘 gateway는 그 프록시 Pod를 지우면 회수가 진행됩니다. `wafl traffic list`로 남은 관측을 볼 수 있고, `wafl traffic close ID --withdrawn`은 owner가 없는 이전 관측에만 쓸 수 있습니다.

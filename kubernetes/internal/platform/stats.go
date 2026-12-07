@@ -15,6 +15,7 @@ import (
 
 	"connectrpc.com/connect"
 	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -253,6 +254,19 @@ func (c *Controller) scrape(ctx context.Context) {
 	for id := range s.totals {
 		if !live[id] {
 			delete(s.totals, id)
+		}
+	}
+	// Per-App totals are exported counters, so they outlive the observers that
+	// fed them and go only with their App.
+	apps := map[string]bool{}
+	for _, o := range c.cache.apps.GetStore().List() {
+		if a, ok := o.(*unstructured.Unstructured); ok {
+			apps[B64(ID(10, string(a.GetUID())))] = true
+		}
+	}
+	for id := range s.apps {
+		if !apps[id] {
+			delete(s.apps, id)
 		}
 	}
 	// Logged at most every 30s. An owner that keeps failing holds scale-down

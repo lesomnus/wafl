@@ -106,15 +106,15 @@ wafl app patch @echo --file /tmp/tcp-update.yaml
 
 새 실행이 준비되면 기존 실행을 종료 대상으로 바꿉니다. 이후 새 연결은 준비된 실행으로 가고, 기존 연결은 이전 실행에서 끝납니다. 전환 중에는 준비된 두 버전이 잠시 함께 새 연결을 받을 수 있습니다. `drainMs`가 끝나면 기존 WASM을 종료하며, 관측 기록이 연결 종료를 확인한 뒤 모든 endpoint 예약을 회수합니다. 포트 회수 조건은 [직결 계약](direct.md)과 같습니다.
 
-클라이언트 송신 EOF는 upstream의 송신 반쪽만 닫으며 응답 방향은 계속 읽습니다. 양쪽 EOF가 끝나거나 연결 오류가 발생하면 연결 전체를 닫습니다. 정상 proxy 종료는 drain 유예 시간 동안 기존 연결을 기다리고 종료 상태를 보고합니다.
+클라이언트 송신 EOF는 upstream의 송신 반쪽만 닫으며 응답 방향은 계속 읽습니다. 양쪽 EOF가 끝나거나 연결 오류가 발생하면 연결 전체를 닫습니다. 정상 proxy 종료는 drain 유예 시간 동안 기존 연결을 기다리고, 끝난 연결의 gate를 `/stats`로 보입니다.
 
 ## 한도와 운영 범위
 
 - 준비 대기는 `scaling.waiting`/`waitMs`를 사용합니다. 기본 128개/30초이며 `waiting`은 proxy replica마다의 한도입니다. proxy replica당 HTTP 요청과 대기·활성 TCP 연결 합계는 기본 1024개이며 `--capacity`로 설정합니다. 한도나 기동 시간 초과 시 연결을 닫습니다. 임의 TCP 프로토콜에 HTTP 오류나 별도 에러 바이트를 삽입하지 않습니다.
 - TCP 중계는 양방향 복사와 소켓 backpressure를 사용합니다. 전체 요청을 메모리에 모으거나 payload를 해석하지 않습니다. backend 연결 후 실패한 데이터를 재전송하지 않습니다.
 - HTTP/gRPC와 TCP 모두 Pingora proxy에서 WASM 소켓으로 직결합니다.
-- 준비된 실행은 proxy/placement별 관측 gate에서 연결을 집계하고 약 500ms마다 보고합니다. 실행 기동을 기다리는 연결은 개별 대기 기록을 사용합니다.
-- proxy가 사라지면 해당 연결은 끊깁니다. 다른 replica가 새 연결을 받을 수 있으나 기존 스트림을 옮기지는 않습니다. controller 재시작은 이미 전달 중인 TCP 데이터 경로를 끊지 않습니다. 강제 proxy 종료나 API 장애로 종료 확인이 남으면 자동 회수를 보수적으로 멈춥니다. 프로세스·연결 종료를 확인한 뒤 [관측 복구](autoscaling.md)의 `wafl traffic close ... --withdrawn` 절차를 사용합니다.
+- 준비된 실행은 proxy/placement별 관측 gate에서 연결을 집계하고 leader controller가 1초마다 proxy의 `/stats`로 읽습니다. 실행 기동을 기다리는 연결은 App별 기동 gate를 함께 씁니다.
+- proxy가 사라지면 해당 연결은 끊깁니다. 다른 replica가 새 연결을 받을 수 있으나 기존 스트림을 옮기지는 않습니다. controller 재시작은 이미 전달 중인 TCP 데이터 경로를 끊지 않습니다. 강제 proxy 종료나 API 장애로 종료 확인이 남으면 자동 회수를 보수적으로 멈춥니다. 멈춘 proxy는 그 Pod를 지워 회수를 진행합니다([관측 복구](autoscaling.md)).
 - 소켓 App을 실행하는 runner는 `named-sockets-v1` capability를 제공해야 합니다.
 
 ## 단독 runner

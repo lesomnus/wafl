@@ -9,6 +9,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+/// How long a final gate stays listed in `/stats`. The leader reads every
+/// second and closes the observer from a listing that shows it closed without
+/// active streams; nothing acknowledges the closure to the proxy.
+pub(super) const LINGER: Duration = Duration::from_secs(5);
 use tokio::sync::Notify;
 
 #[derive(Default)]
@@ -17,10 +22,12 @@ struct Counts {
     started: u64,
     nanos: u128,
     date: Option<Instant>,
-    sequence: u64,
     registered: bool,
     closed: bool,
-    finished: bool,
+    /// When the registered gate became closed without active streams.
+    ended: Option<Instant>,
+    /// Registration was refused; the controller knows no such observer.
+    refused: bool,
     /// Cold-start requests sharing a waiting gate.
     waiters: u32,
 }
@@ -34,6 +41,13 @@ impl Counts {
     }
     fn busy_ms(&self) -> u64 {
         (self.nanos / 1_000_000).min(u128::from(u64::MAX)) as u64
+    }
+    /// Records the moment the gate becomes final. A final gate never reopens:
+    /// a closed gate admits nothing.
+    fn settle(&mut self) {
+        if self.registered && self.closed && self.active == 0 && self.ended.is_none() {
+            self.ended = Some(Instant::now());
+        }
     }
 }
 
@@ -51,19 +65,6 @@ pub(super) enum Join {
     Joined(Waiting),
     Full,
     Closed,
-}
-
-/// The lifecycle a Report answer carries. A controller that stores closure
-/// only once every stream has ended omits `active`; an older one stores a
-/// closure with its open streams, which is not final.
-#[derive(serde::Deserialize)]
-struct Reported {
-    #[serde(default)]
-    draining: bool,
-    #[serde(default)]
-    closed: bool,
-    #[serde(default)]
-    active: u32,
 }
 
 static GROUP: AtomicU64 = AtomicU64::new(1);
@@ -117,6 +118,7 @@ impl Gate {
     pub fn close(&self) {
         let mut c = self.counts.lock().unwrap();
         c.closed = true;
+        c.settle();
         self.changed.notify_waiters();
     }
     pub fn failure(&self) -> u16 {
@@ -125,8 +127,16 @@ impl Gate {
     pub fn closed(&self) -> bool {
         self.counts.lock().unwrap().closed
     }
-    pub fn finished(&self) -> bool {
-        self.counts.lock().unwrap().finished
+    /// Closed without active streams, or never registered. Shutdown waits
+    /// for every gate to be final.
+    pub fn is_final(&self) -> bool {
+        let c = self.counts.lock().unwrap();
+        c.refused || c.ended.is_some()
+    }
+    /// Final for longer than the linger; the gate may be forgotten.
+    pub fn expired(&self) -> bool {
+        let c = self.counts.lock().unwrap();
+        c.refused || c.ended.is_some_and(|t| t.elapsed() >= LINGER)
     }
     pub fn enter(self: &Arc<Self>) -> Option<Admission> {
         let mut c = self.counts.lock().unwrap();
@@ -153,53 +163,33 @@ impl Gate {
             tokio::select! { _ = notify => {}, _ = tokio::time::sleep(Duration::from_millis(100)) => {} }
         }
     }
-    /// A controller that cannot verify this proxy's Pod refuses the owner with
-    /// invalid_argument, and nothing is stored. Register without an owner then,
-    /// as a proxy without the downward API would. Every gate tries the owner
-    /// again, so ownership starts once every controller accepts it.
-    async fn add(&self, control: &Control) -> anyhow::Result<Traffic> {
-        let result = control
-            .rpc::<Traffic>("TrafficService/Add", &self.tenant, &self.request)
-            .await;
-        let refused = result
-            .as_ref()
-            .err()
-            .and_then(|e| e.downcast_ref::<Rejected>());
-        if !refused.is_some_and(|r| r.1 == "invalid_argument")
-            || self.request.get("proxyPod").is_none()
-        {
-            return result;
+    /// Marks the gate registered with the stored lifecycle of its observer.
+    fn registered(&self, value: &Traffic) {
+        let mut c = self.counts.lock().unwrap();
+        c.registered = true;
+        c.closed |= value.draining || value.closed;
+        if self.placement.is_none() {
+            c.active = if c.closed { 0 } else { 1 };
+            c.started = 1;
+            c.date = Some(Instant::now());
         }
-        log::warn!(
-            "observer {} registered without its proxy Pod owner",
-            self.id
-        );
-        let mut plain = self.request.clone();
-        if let Some(fields) = plain.as_object_mut() {
-            fields.remove("proxyPod");
-            fields.remove("proxyPodUid");
-        }
-        control
-            .rpc::<Traffic>("TrafficService/Add", &self.tenant, &plain)
-            .await
+        c.settle();
+        self.changed.notify_waiters();
     }
+    /// Registers the gate. Afterwards the controller learns its counters and
+    /// its closure only from `/stats`; this task sends nothing more.
     pub async fn run(self: Arc<Self>, control: Control) {
         // This task owns registration through completion, even when the request
         // which created the gate is cancelled while Add is in flight.
         let mut uncertain = false;
         loop {
-            match self.add(&control).await {
+            match control
+                .rpc::<Traffic>("TrafficService/Add", &self.tenant, &self.request)
+                .await
+            {
                 Ok(value) => {
-                    let mut c = self.counts.lock().unwrap();
-                    c.registered = true;
-                    c.closed |= value.draining || value.closed;
-                    if self.placement.is_none() {
-                        c.active = if c.closed { 0 } else { 1 };
-                        c.started = 1;
-                        c.date = Some(Instant::now());
-                    }
-                    self.changed.notify_waiters();
-                    break;
+                    self.registered(&value);
+                    return;
                 }
                 Err(error) => {
                     log::warn!("observer {} registration: {error}", self.id);
@@ -219,57 +209,24 @@ impl Gate {
                         .await
                     {
                         if value.session != self.request["session"].as_str().unwrap_or("") {
+                            self.counts.lock().unwrap().refused = true;
                             self.close();
                             return;
                         }
-                        let mut c = self.counts.lock().unwrap();
-                        c.registered = true;
-                        c.closed |= value.draining || value.closed;
-                        if self.placement.is_none() {
-                            c.active = if c.closed { 0 } else { 1 };
-                            c.started = 1;
-                            c.date = Some(Instant::now());
-                        }
-                        self.changed.notify_waiters();
-                        break;
+                        self.registered(&value);
+                        return;
                     }
                     // Never open a socket after uncertain registration. A failed
                     // attempt is closed locally; retry its receipt in background.
                     self.close();
                     if rejected && !uncertain {
-                        self.counts.lock().unwrap().finished = true;
+                        self.counts.lock().unwrap().refused = true;
                         return;
                     }
                     uncertain = true;
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             }
-        }
-        loop {
-            let (sequence, active, started, busy, closed) = {
-                let mut c = self.counts.lock().unwrap();
-                c.integrate();
-                c.sequence += 1;
-                (c.sequence, c.active, c.started, c.busy_ms(), c.closed)
-            };
-            let request = json!({"ref":{"id":self.id},"sequence":sequence.to_string(),"active":active,"started":started.to_string(),"busyMs":busy.to_string(),"closed":closed});
-            match control
-                .rpc::<Reported>("TrafficService/Report", &self.tenant, &request)
-                .await
-            {
-                Ok(value) => {
-                    if value.draining || value.closed {
-                        self.close();
-                    }
-                    if closed && active == 0 && value.closed && value.active == 0 {
-                        self.counts.lock().unwrap().finished = true;
-                        self.changed.notify_waiters();
-                        return;
-                    }
-                }
-                Err(error) => log::warn!("observer {} report: {error}", self.id),
-            }
-            tokio::time::sleep(Duration::from_millis(if self.closed() { 100 } else { 500 })).await;
         }
     }
     pub fn measure(&self) -> Measure {
@@ -306,6 +263,7 @@ impl Drop for Admission {
         let mut c = self.0.counts.lock().unwrap();
         c.integrate();
         c.active -= 1;
+        c.settle();
         self.0.changed.notify_waiters();
     }
 }
@@ -321,6 +279,7 @@ impl Drop for Waiting {
         c.integrate();
         c.active = 0;
         c.closed = true;
+        c.settle();
         self.0.changed.notify_waiters();
     }
 }
@@ -333,27 +292,27 @@ mod tests {
         gate.counts.lock().unwrap().registered = true;
         gate
     }
-    // The values Report sends after one integration step.
-    fn report(gate: &Gate) -> (u32, u64, u64, bool) {
+    // The counters after one integration step.
+    fn integrated(gate: &Gate) -> (u32, u64, u64, bool) {
         let mut c = gate.counts.lock().unwrap();
         c.integrate();
         (c.active, c.started, c.busy_ms(), c.closed)
     }
     #[test]
-    fn measure_matches_report_during_and_after_a_request() {
+    fn measure_matches_counters_during_and_after_a_request() {
         let gate = registered();
         let admission = gate.enter().unwrap();
         std::thread::sleep(Duration::from_millis(30));
-        let (active, started, busy, closed) = report(&gate);
+        let (active, started, busy, closed) = integrated(&gate);
         let m = gate.measure();
         assert_eq!((m.active, m.started, m.closed), (active, started, closed));
         assert_eq!((m.active, m.started), (1, 1));
-        // Reading integrates up to now, as the next Report would.
+        // Reading integrates up to now, as the next integration would.
         assert!(m.busy_ms >= busy && busy >= 30);
         drop(admission);
         let m = gate.measure();
         std::thread::sleep(Duration::from_millis(20));
-        let (active, started, busy, closed) = report(&gate);
+        let (active, started, busy, closed) = integrated(&gate);
         assert_eq!(
             (m.active, m.started, m.busy_ms, m.closed),
             (active, started, busy, closed)
@@ -374,53 +333,57 @@ mod tests {
         let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16], None);
         assert!(gate.request.get("proxyPod").is_none());
     }
-    // A controller that refuses the proxy Pod fields still registers the gate
-    // without them; the next gate offers them again.
+    // A refused registration is final at once and is not retried without the
+    // proxy Pod fields: the controller requires them.
     #[tokio::test]
-    async fn registration_without_owner_after_refusal() {
+    async fn refused_registration_is_not_retried_without_owner() {
         use paydirt_server::axum::{self, Json, http::StatusCode, routing::post};
         let bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
         let seen = bodies.clone();
-        let router = axum::Router::new()
-            .route(
-                "/wafl.TrafficService/Add",
-                post(move |Json(body): Json<Value>| {
-                    let seen = seen.clone();
-                    async move {
-                        seen.lock().unwrap().push(body.clone());
-                        if body.get("proxyPod").is_some() {
-                            return (StatusCode::BAD_REQUEST, Json(json!({"code":"invalid_argument","message":"unknown proxy Pod"})));
-                        }
-                        (StatusCode::OK, Json(json!({"id":body["id"],"session":body["session"]})))
-                    }
-                }),
-            )
-            .route(
-                "/wafl.TrafficService/Report",
-                post(|Json(body): Json<Value>| async move { Json(json!({"id":body["ref"]["id"]})) }),
-            );
+        let router = axum::Router::new().route(
+            "/wafl.TrafficService/Add",
+            post(move |Json(body): Json<Value>| {
+                let seen = seen.clone();
+                async move {
+                    seen.lock().unwrap().push(body);
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"code":"invalid_argument","message":"unknown proxy Pod"})),
+                    )
+                }
+            }),
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let control = Control::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let pod = ("wafl-proxy-0".to_string(), "uid".to_string());
-        for n in 1..=2 {
-            let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16], Some(&pod));
-            tokio::spawn(gate.clone().run(control.clone()));
-            let ready = tokio::time::timeout(Duration::from_secs(5), gate.ready()).await;
-            assert_eq!(ready.ok(), Some(true), "gate {n} did not register");
-            assert!(gate.enter().is_some(), "gate {n} refused traffic");
-            let bodies = bodies.lock().unwrap();
-            assert_eq!(bodies.len(), 2 * n);
-            assert_eq!(
-                bodies[2 * n - 2]["proxyPod"],
-                "wafl-proxy-0",
-                "gate {n} did not offer its owner"
-            );
-            let retry = &bodies[2 * n - 1];
-            assert!(retry.get("proxyPod").is_none() && retry.get("proxyPodUid").is_none());
-            assert_eq!(retry["id"], bodies[2 * n - 2]["id"]);
-            gate.close();
-        }
+        let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16], Some(&pod));
+        tokio::time::timeout(Duration::from_secs(5), gate.clone().run(control))
+            .await
+            .expect("registration kept retrying");
+        assert!(!gate.ready().await, "a refused gate opened");
+        assert!(gate.is_final() && gate.expired());
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 1, "{bodies:?}");
+        assert_eq!(bodies[0]["proxyPod"], "wafl-proxy-0");
+    }
+    // A gate becomes final once it is closed without active streams, and
+    // stays listed for the linger. Nothing has to acknowledge it.
+    #[test]
+    fn gate_is_final_when_closed_without_streams() {
+        let gate = registered();
+        let admission = gate.enter().unwrap();
+        gate.close();
+        assert!(!gate.is_final(), "final with an active stream");
+        drop(admission);
+        assert!(gate.is_final());
+        assert!(!gate.expired(), "forgotten before the linger");
+        gate.counts.lock().unwrap().ended = Some(Instant::now() - LINGER);
+        assert!(gate.expired());
+        // An unregistered gate is not final while its registration is uncertain.
+        let gate = Gate::new("default", Some(vec![11; 16]), &[10; 16], None);
+        gate.close();
+        assert!(!gate.is_final());
     }
     #[test]
     fn waiting_gate_closes_after_its_last_request() {
