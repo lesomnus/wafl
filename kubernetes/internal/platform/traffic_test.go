@@ -81,6 +81,15 @@ func oldDrained(t *testing.T, k *fake.Clientset, uid types.UID) bool {
 	}
 	return true
 }
+func observerWrites(d *dynamicfake.FakeDynamicClient) int {
+	n := 0
+	for _, a := range d.Actions() {
+		if a.GetResource().Resource == "observers" && a.GetVerb() == "update" {
+			n++
+		}
+	}
+	return n
+}
 func legacyWrites(k *fake.Clientset) int {
 	n := 0
 	for _, a := range k.Actions() {
@@ -91,8 +100,8 @@ func legacyWrites(k *fake.Clientset) int {
 	return n
 }
 
-// Report updates the Observer every time; the legacy ConfigMap only changes
-// on registration, draining and closure, and an older node reads it correctly.
+// The Observer of a proxy Pod and its legacy ConfigMap only change on
+// registration, draining and closure, and an older node reads it correctly.
 func TestLegacyMarkerFollowsLifecycleOnly(t *testing.T) {
 	ctx := context.Background()
 	p, proxy := execution(), proxyPod("33333333-3333-4333-8333-333333333333")
@@ -119,9 +128,9 @@ func TestLegacyMarkerFollowsLifecycleOnly(t *testing.T) {
 	if legacyWrites(k) != 1 {
 		t.Fatalf("Report wrote the legacy ConfigMap %d times", legacyWrites(k)-1)
 	}
-	o, _ = d.Resource(Observers).Namespace("wafl-system").Get(ctx, trafficName(id), meta.GetOptions{})
-	if busy, _, _ := unstructured.NestedInt64(o.Object, "status", "busyMs"); busy != 1500 {
-		t.Fatal("Observer status lacks the reported counters", o.Object["status"])
+	// The leader pulls the counters of an owned observer from its proxy.
+	if n := observerWrites(d); n != 0 {
+		t.Fatalf("Report of an owned open observer wrote it %d times", n)
 	}
 	if v := legacyValue(t, k, id); v.BusyMs != 0 || v.Closed {
 		t.Fatal("legacy counters changed", v)
@@ -136,10 +145,18 @@ func TestLegacyMarkerFollowsLifecycleOnly(t *testing.T) {
 	if legacyWrites(k) != 1 || oldDrained(t, k, p.UID) {
 		t.Fatal("closed gate with an active stream changed the legacy marker")
 	}
-	if _, e = service.Report(ctx, report(id, 5, 0, 1, 2100, true)); e != nil {
+	o, _ = d.Resource(Observers).Namespace("wafl-system").Get(ctx, trafficName(id), meta.GetOptions{})
+	if active, _, _ := unstructured.NestedInt64(o.Object, "status", "active"); active != 1 || observerWrites(d) != 1 {
+		t.Fatal("closure with an active stream was not stored with its streams", o.Object["status"])
+	}
+	// Streams ending after closure are no transition until the last one.
+	if _, e = service.Report(ctx, report(id, 5, 1, 1, 2050, true)); e != nil || observerWrites(d) != 1 {
+		t.Fatal("unchanged lifecycle wrote the Observer", e)
+	}
+	if _, e = service.Report(ctx, report(id, 6, 0, 1, 2100, true)); e != nil {
 		t.Fatal(e)
 	}
-	if legacyWrites(k) != 2 || !oldDrained(t, k, p.UID) {
+	if observerWrites(d) != 2 || legacyWrites(k) != 2 || !oldDrained(t, k, p.UID) {
 		t.Fatal("closure did not reach an older node")
 	}
 	if done, e := service.drained(ctx, string(p.UID)); e != nil || !done {

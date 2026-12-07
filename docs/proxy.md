@@ -88,12 +88,12 @@ spec:
       ports: [{port: control}]
 ```
 
-이 단계에서는 기존 Report도 그대로 보냅니다.
+leader controller가 이 응답을 1초마다 읽어 증감을 평가합니다([부하 수집](controller.md#부하-수집)). controller에서 이 포트로 가는 연결이 막히면 이 프록시가 소유한 열린 관측이 있는 App은 줄어들지 않습니다. 이 단계에서는 기존 Report도 그대로 보내지만, controller는 Pod가 소유한 관측의 Report를 생명주기 전이 때만 저장합니다.
 
 ## 종료와 장애
 
 프록시는 실행별 활성 요청·연결 수, 시작 횟수, 누적 처리 시간을 약 500ms마다 보고합니다. 경로에서 빠진 실행은 신규 수신을 차단하고 기존 스트림이 끝난 후 `closed=true, active=0`을 보고합니다. controller/provider는 이 확인을 받은 뒤 예약을 회수합니다.
 
-snapshot을 5초 이상 갱신하지 못하면 신규 요청·연결을 거절합니다. 이미 전달 중인 스트림은 계속 처리합니다. readiness 주소도 이때 503을 반환합니다. 정상 종료는 신규 수신을 차단하고 기존 작업을 기다립니다. `--drain-seconds`가 지나면 남은 HTTP/gRPC 스트림과 TCP 연결을 종료하고 관측 종료를 보고할 시간을 둡니다. Pod의 `terminationGracePeriodSeconds`는 이 시간보다 5초 이상 길게 설정합니다. 강제 종료 또는 API 장애로 보고가 남으면 기존의 `wafl traffic close ID --withdrawn` 복구 계약을 사용합니다. heartbeat 만료를 포트 재사용 증거로 사용하지 않습니다. `--pod-name`/`--pod-uid`를 지정한 프록시의 Pod 객체가 지워지면 그 Pod가 소유한 관측 기록도 지워지고 실행 회수가 진행됩니다. 같은 Pod 안에서 컨테이너만 재시작하면 Pod 객체가 남으므로 이전 프로세스의 관측은 이 방법으로 닫히지 않습니다. 관측 기록 형식은 [controller 문서](controller.md#관측-기록)에 있습니다.
+snapshot을 5초 이상 갱신하지 못하면 신규 요청·연결을 거절합니다. 이미 전달 중인 스트림은 계속 처리합니다. readiness 주소도 이때 503을 반환합니다. 정상 종료는 신규 수신을 차단하고 기존 작업을 기다립니다. `--drain-seconds`가 지나면 남은 HTTP/gRPC 스트림과 TCP 연결을 종료하고 관측 종료를 보고할 시간을 둡니다. Pod의 `terminationGracePeriodSeconds`는 이 시간보다 5초 이상 길게 설정합니다. 강제 종료 또는 API 장애로 보고가 남으면 기존의 `wafl traffic close ID --withdrawn` 복구 계약을 사용합니다. heartbeat 만료를 포트 재사용 증거로 사용하지 않습니다. `--pod-name`/`--pod-uid`를 지정한 프록시의 Pod 객체가 지워지면 그 Pod가 소유한 관측 기록도 지워지고 실행 회수가 진행됩니다. 같은 Pod 안에서 컨테이너만 재시작하면 Pod 객체가 남습니다. 이전 프로세스의 관측은 새 프로세스의 `/stats`에 나오지 않으므로 leader가 닫습니다([부하 수집](controller.md#부하-수집)). 관측 기록 형식은 [controller 문서](controller.md#관측-기록)에 있습니다.
 
 프록시를 여러 replica로 배포할 수 있습니다. 각 replica는 자기 연결과 관측 gate를 소유하며 controller는 관측을 합산합니다. 열린 TCP 연결을 다른 프록시로 이동하지는 않습니다.

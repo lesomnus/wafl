@@ -44,11 +44,25 @@ controller는 여러 replica로 실행할 수 있습니다. Kubernetes Lease 소
 프록시가 등록한 관측(`TrafficService.Add`)은 시스템 namespace의 `Observer`(`observers.wafl.opt.td`, `v1alpha1`) 객체 하나로 저장합니다. 이름은 `wafl-traffic-<관측 UUID>`이고 CRD는 `bootstrap`이 App CRD와 함께 설치합니다([observers.json](../kubernetes/install/observers.json)).
 
 - `spec`: 관측 ID, 등록 session, tenant namespace, App(`uid`, 대기 요청이면 `name`), placement ID, 실행 Pod(`namespace`, `name`, `uid`), `activation`. 만든 뒤 바꿀 수 없습니다. 대기 요청에는 placement와 실행 Pod가 없습니다.
-- `status`: `draining`, `closed`. `sequence`, `active`, `started`, `busyMs`, `dateSeen`은 과도기 필드입니다. 기존 `Report`가 지금처럼 갱신하며, 리더가 프록시 통계를 직접 읽게 되면 이 필드와 `Report` 쓰기를 없앱니다. API 서버는 생성 때 status를 버리므로 status가 없는 객체는 등록 직후 상태(대기 요청이면 `active=started=1`)로 읽습니다.
+- `status`: `draining`, `closed`. `sequence`, `active`, `started`, `busyMs`, `dateSeen`은 과도기 필드입니다. 프록시 Pod가 소유한 Observer에서는 생명주기 전이(draining, closed, 활성 0인 closed) 때 함께 쓴 값이고 그 사이에는 갱신하지 않습니다. 그래서 `TrafficService.Get/List`가 돌려주는 이 Observer의 카운터도 갱신되지 않은 값입니다. 소유자가 없는 Observer와 이전 형식 기록은 지금처럼 `Report`마다 갱신합니다. 이 필드와 `Report`는 다음 단계에서 없앱니다. API 서버는 생성 때 status를 버리므로 status가 없는 객체는 등록 직후 상태(대기 요청이면 `active=started=1`)로 읽습니다.
 - 라벨: `wafl.opt.td/managed=true`, `wafl.opt.td/kind=traffic`, 실행 Pod UID(`wafl.opt.td/pod`), App UID(`wafl.opt.td/app`).
 - ownerReference: 등록한 프록시 Pod. 프록시는 downward API로 받은 자기 Pod 이름과 UID를 등록 요청에 보내고, controller는 그 Pod가 시스템 namespace의 프록시 Pod이고 UID가 같은지 API에서 확인합니다. 프록시 Pod 객체가 지워지면 Kubernetes garbage collector가 그 Observer를 지웁니다. 수거 전이라도 실행 Pod 회수 판단(`drained`)은 owner Pod가 API에 없거나 UID가 다르면 그 관측을 닫힌 것으로 봅니다. 이는 heartbeat 만료가 아니라 Pod 객체 삭제라는 사실에 근거합니다. Pod 정보를 보내지 않는 이전 프록시의 등록은 owner 없이 받으며, 그 관측은 지금처럼 프록시의 종료 보고나 `wafl traffic close ID --withdrawn`으로만 닫힙니다.
 
 등록은 이전처럼 기록을 먼저 저장한 뒤 실행 Pod를 API에서 다시 읽습니다. 실행 Pod 회수 판단과 scale-down 확인은 informer 캐시가 아니라 API를 읽습니다. leader는 Observer를 informer로 캐시해 1초 증감 평가와 닫힌 기록 회수에 씁니다. 닫히고 활성 요청이 0인 기록은 재시도 응답을 위해 10분 보존한 뒤 지웁니다.
+
+### 부하 수집
+
+leader는 1초마다 프록시의 [`GET /stats`](proxy.md#통계)를 Pod IP와 `control` 컨테이너 포트(없으면 8085)로 직접 읽습니다. 대상은 최종 closed가 아닌 Observer를 소유한 프록시 Pod 전부(ready 여부와 무관, 종료 중인 프록시도 열린 연결을 들고 있음)와 ready인 프록시 Pod입니다. 요청은 동시에 보내고 1초 안에 끝나지 않으면 실패로 봅니다. 값은 API에 쓰지 않고 leader 메모리에만 둡니다.
+
+- 시계열 키는 (프록시 Pod UID, `/stats`의 `session`, 관측 ID)입니다. 증가량은 같은 키 안에서만 더합니다. 한 session을 처음 읽은 값은 기준점일 뿐이고, 이미 읽던 session에 새로 나타난 gate는 0부터 셉니다. session이 바뀌면(프록시 재시작) 이전 시계열을 버리고 새 기준점에서 시작하므로 카운터 리셋이 음수나 급등으로 계산되지 않습니다. 두 번 읽는 사이의 `busyMs`는 마지막으로 읽은 동시성으로 이어 계산하고 증감 평가에 넘긴 값보다 줄지 않습니다.
+- 증감 평가는 소유자가 있는 Observer의 생명주기(Observer)에 그 소유 프록시에서 읽은 카운터를 덮어 씁니다. 이 관측의 신선도는 소유 프록시를 마지막으로 읽는 데 성공한 시각입니다. 그래서 App의 열린 관측을 소유한 프록시 중 하나라도 5초 넘게 읽지 못하면 그 App의 scale-down을 보류합니다. scale-up은 읽은 값만으로 합니다. 소유자가 없는 Observer와 이전 형식 기록은 지금처럼 `Report`가 저장한 카운터로 평가합니다. cold-start 대기 관측은 `/stats`의 `observers`에 없으므로 저장된 값(`active=1`)을 쓰고 신선도만 소유 프록시를 따릅니다.
+- leader가 된 뒤 5초 동안은 scale-down을 하지 않습니다. scale-down 결정은 지금처럼 API에서 관측 기록을 다시 읽어 같은 방식으로 확인합니다.
+- `target`, `upMs`/`downMs`/`idleMs`의 의미는 그대로입니다.
+- 계속 실패하는 대상은 30초에 한 번 로그로 남깁니다. 열린 관측을 소유한 대상은 scale-down을 막고 있으므로 error입니다. controller는 메트릭을 내보내지 않으므로 실패 수 메트릭은 없습니다.
+
+프록시는 종료가 확인되지 않은 gate를 모두 메모리에 들고 있고 등록된 gate는 모두 `/stats`에 나옵니다. 따라서 소유 프록시의 성공한 응답 3번 연속에 나오지 않는, 생성된 지 5초가 지난 열린 실행 관측은 그 프로세스가 더 이상 갖고 있지 않은 것입니다(Pod는 남고 컨테이너만 재시작한 경우 등). leader는 이런 관측을 `closed: true, active: 0`으로 닫고 이전 형식 표시도 같이 맞춥니다. heartbeat 만료가 아니라 프록시가 답한 사실에 근거하며, 실패한 읽기는 세지 않습니다. 등록 응답은 프록시의 RPC 제한 시간(2초) 안에서만 쓰이고 그 뒤에는 Get으로 다시 확인하므로, 닫힌 뒤 늦게 확인한 프록시는 closed를 보고 gate를 닫습니다. cold-start 대기 관측은 이 규칙에서 제외합니다.
+
+NetworkPolicy가 있는 설치는 controller Pod에서 프록시 Pod의 `control` 포트(8085)로 가는 연결을 허용해야 합니다([예시](proxy.md#통계)). 막혀 있으면 프록시가 소유한 열린 관측이 있는 App은 줄어들지 않습니다.
 
 ### 이전 형식 표시와 업그레이드 순서
 

@@ -37,6 +37,8 @@ type Controller struct {
 	RunnerTimeout                       time.Duration
 	RunnerParallel                      int
 	samples                             map[types.UID]scaleState
+	stats                               scraper           // leader only
+	leading                             int64             // unix ms this replica started leading
 	absent                              map[string]string // source Secret version known to lack a key
 	cache                               *caches
 	ready                               atomic.Bool
@@ -53,6 +55,8 @@ func (c *Controller) run(ctx context.Context) {
 		return
 	}
 	c.watch()
+	c.leading = time.Now().UnixMilli()
+	go c.pull(ctx)
 	c.queue.Add(sweep)
 	go func() { <-ctx.Done(); c.queue.ShutDown() }()
 	for c.next(ctx) {
