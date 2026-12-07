@@ -110,7 +110,7 @@ wafl app patch @echo --file /tmp/tcp-update.yaml
 
 ## 한도와 운영 범위
 
-- App 전체 준비 대기는 `scaling.waiting`/`waitMs`를 사용합니다. 기본 128개/30초입니다. proxy replica당 HTTP 요청과 대기·활성 TCP 연결 합계는 기본 1024개이며 `--capacity`로 설정합니다. 한도나 기동 시간 초과 시 연결을 닫습니다. 임의 TCP 프로토콜에 HTTP 오류나 별도 에러 바이트를 삽입하지 않습니다.
+- 준비 대기는 `scaling.waiting`/`waitMs`를 사용합니다. 기본 128개/30초이며 `waiting`은 proxy replica마다의 한도입니다. proxy replica당 HTTP 요청과 대기·활성 TCP 연결 합계는 기본 1024개이며 `--capacity`로 설정합니다. 한도나 기동 시간 초과 시 연결을 닫습니다. 임의 TCP 프로토콜에 HTTP 오류나 별도 에러 바이트를 삽입하지 않습니다.
 - TCP 중계는 양방향 복사와 소켓 backpressure를 사용합니다. 전체 요청을 메모리에 모으거나 payload를 해석하지 않습니다. backend 연결 후 실패한 데이터를 재전송하지 않습니다.
 - HTTP/gRPC와 TCP 모두 Pingora proxy에서 WASM 소켓으로 직결합니다.
 - 준비된 실행은 proxy/placement별 관측 gate에서 연결을 집계하고 약 500ms마다 보고합니다. 실행 기동을 기다리는 연결은 개별 대기 기록을 사용합니다.

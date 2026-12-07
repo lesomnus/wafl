@@ -307,6 +307,8 @@ pub struct RouteView<'a> {
     pub protocol: &'a str,
     /// Field 6: `suspended`
     pub suspended: bool,
+    /// Cold-start requests this proxy queues for the App before refusing more.
+    ///
     /// Field 7: `waiting`
     pub waiting: u32,
     /// Field 8: `wait_ms`
@@ -707,6 +709,8 @@ impl RouteOwnedView {
     pub fn suspended(&self) -> bool {
         self.0.reborrow().suspended
     }
+    /// Cold-start requests this proxy queues for the App before refusing more.
+    ///
     /// Field 7: `waiting`
     #[must_use]
     pub fn waiting(&self) -> u32 {

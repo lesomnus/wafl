@@ -31,7 +31,7 @@ kubectl get apps.wafl.opt.td,pods
 curl -H 'Host: hello.localhost' http://127.0.0.1:8080/
 ```
 
-`min: 0`이면 요청 전에는 실행을 만들지 않습니다. Pingora 프록시는 대기 기록을 등록하고 controller의 `AppService.Wake`를 호출합니다. controller는 Deployment replicas를 0에서 1로 바꾸며 동시에 여러 요청이 들어와도 resourceVersion 조건으로 기동을 합칩니다. 프록시가 요청을 유지하다가 준비된 실행에 직접 연결합니다. 이후 증가는 부하 조정 주기를 따릅니다.
+`min: 0`이면 요청 전에는 실행을 만들지 않습니다. Pingora 프록시는 App마다 대기 기록을 하나만 등록하고(같은 App의 다른 대기 요청은 프록시 메모리에서 함께 기다림) controller의 `AppService.Wake`를 호출합니다. controller는 Deployment replicas를 0에서 1로 바꾸며 동시에 여러 요청이 들어와도 resourceVersion 조건으로 기동을 합칩니다. 프록시가 요청을 유지하다가 준비된 실행에 직접 연결합니다. 이후 증가는 부하 조정 주기를 따릅니다.
 
 | 필드 | 의미 |
 | --- | --- |
@@ -39,7 +39,7 @@ curl -H 'Host: hello.localhost' http://127.0.0.1:8080/
 | target | 실행당 목표 요청 동시성 |
 | upMs / downMs | 한 단계 증감 사이의 최소 간격 |
 | idleMs | 새 요청이나 활성 요청 없이 0개까지 줄이기 전 대기 시간 |
-| waiting | 앱 전체 cold-start 대기 요청 상한 |
+| waiting | 프록시 replica마다 이 App에 대해 붙잡아 두는 cold-start 대기 요청 상한. 앱 전체 합계가 아님 |
 | waitMs | 실행 준비를 기다리는 요청의 최대 시간 |
 
 WAFL proxy는 실행별 gate에서 활성 요청·시작 횟수·누적 요청 시간을 집계하고, leader controller가 1초마다 이를 읽어 메모리에서 부하를 계산합니다([부하 수집](controller.md#부하-수집)). controller는 동시성과 구간 평균 부하를 사용하며 한 번에 replica 하나씩 변경합니다. Kubernetes scheduler가 실제 runner를 선택합니다. runner 자체 Pod 개수는 이 정책이 늘리지 않습니다. 운영자는 runner Deployment를 별도로 확장합니다.

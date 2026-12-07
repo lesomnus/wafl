@@ -1557,6 +1557,8 @@ pub struct Scaling {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
     pub idle_ms: u64,
+    /// Cold-start requests each proxy replica queues for the App; zero is 128.
+    ///
     /// Field 7: `waiting`
     #[serde(
         rename = "waiting",

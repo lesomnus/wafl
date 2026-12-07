@@ -19,6 +19,7 @@ message Route {
   uint32 port = 4;
   string protocol = 5;
   bool suspended = 6;
+  // Cold-start requests this proxy queues for the App before refusing more.
   uint32 waiting = 7;
   uint64 wait_ms = 8;
   repeated RouteTarget targets = 9;
