@@ -17,6 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 )
 
@@ -436,6 +437,64 @@ func (s *suite) lifecycle(t *testing.T) {
 		}
 		stop()
 		t.Logf("upgraded runner + provider from %s to %s", baseline, candidate)
+		s.remove(app)
+	})
+}
+
+// A proxy that disappears can never close its observers. Deleting its Pod
+// object is a fact, unlike a missed heartbeat: Kubernetes collects the
+// Observers it owned and the execution they held is released. This runs last
+// because it replaces the proxy behind the forwarded gateway.
+func (s *suite) proxyLoss(t *testing.T) {
+	t.Run("proxy_pod_loss_releases_execution", func(t *testing.T) {
+		s := *s
+		s.t = t
+		app := s.add("orphan", map[string]any{"replicas": int64(1), "manifest": map[string]any{"bundle": s.bundle("grpc-a"), "protocol": "h2c"}, "readiness": map[string]any{"grpc": ""}})
+		old := s.executions(app, 1)[0]
+		s.stream("orphan", "a")
+		selector := meta.ListOptions{LabelSelector: platform.Kind + "=traffic," + platform.PodUID + "=" + string(old.UID)}
+		owners := map[types.UID]string{}
+		eventually(t, "open stream registered an owned Observer", 10*time.Second, func() bool {
+			records, err := s.c.Dynamic.Resource(platform.Observers).Namespace("wafl-system").List(s.ctx, selector)
+			if err != nil {
+				return false
+			}
+			for _, record := range records.Items {
+				for _, owner := range record.GetOwnerReferences() {
+					owners[owner.UID] = owner.Name
+				}
+			}
+			return len(records.Items) > 0 && len(owners) > 0
+		})
+		s.patch("orphan", map[string]any{"replicas": int64(0)})
+		s.draining([]core.Pod{old})
+		time.Sleep(5 * time.Second)
+		if _, err := s.c.Kube.CoreV1().Pods(old.Namespace).Get(s.ctx, old.Name, meta.GetOptions{}); err != nil {
+			t.Fatal("execution released while its stream was open", err)
+		}
+		for uid, name := range owners {
+			err := s.c.Kube.CoreV1().Pods("wafl-system").Delete(s.ctx, name, meta.DeleteOptions{GracePeriodSeconds: platform.Ptr(int64(0)), Preconditions: &meta.Preconditions{UID: platform.Ptr(uid)}})
+			if err != nil && !apierrors.IsNotFound(err) {
+				t.Fatal(err)
+			}
+		}
+		// Collected, not closed: a proxy closing its gate would leave the
+		// acknowledged Observer in place for retention.
+		eventually(t, "Observers of the deleted proxy collected", 60*time.Second, func() bool {
+			records, err := s.c.Dynamic.Resource(platform.Observers).Namespace("wafl-system").List(s.ctx, selector)
+			if err != nil {
+				return false
+			}
+			for _, record := range records.Items {
+				for _, owner := range record.GetOwnerReferences() {
+					if _, deleted := owners[owner.UID]; deleted {
+						return false
+					}
+				}
+			}
+			return true
+		})
+		s.released(old)
 		s.remove(app)
 	})
 }

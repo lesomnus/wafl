@@ -1,0 +1,192 @@
+{
+  "apiVersion": "apiextensions.k8s.io/v1",
+  "kind": "CustomResourceDefinition",
+  "metadata": {
+    "name": "observers.wafl.opt.td"
+  },
+  "spec": {
+    "group": "wafl.opt.td",
+    "names": {
+      "kind": "Observer",
+      "plural": "observers",
+      "shortNames": [
+        "wobs"
+      ],
+      "singular": "observer"
+    },
+    "scope": "Namespaced",
+    "versions": [
+      {
+        "additionalPrinterColumns": [
+          {
+            "jsonPath": ".spec.pod.name",
+            "name": "Pod",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".status.active",
+            "name": "Active",
+            "type": "integer"
+          },
+          {
+            "jsonPath": ".status.draining",
+            "name": "Draining",
+            "type": "boolean"
+          },
+          {
+            "jsonPath": ".status.closed",
+            "name": "Closed",
+            "type": "boolean"
+          },
+          {
+            "jsonPath": ".metadata.creationTimestamp",
+            "name": "Age",
+            "type": "date"
+          }
+        ],
+        "name": "v1alpha1",
+        "schema": {
+          "openAPIV3Schema": {
+            "properties": {
+              "apiVersion": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "metadata": {
+                "type": "object"
+              },
+              "spec": {
+                "properties": {
+                  "activation": {
+                    "type": "boolean"
+                  },
+                  "app": {
+                    "properties": {
+                      "name": {
+                        "maxLength": 253,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "uid": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "uid"
+                    ],
+                    "type": "object"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "placement": {
+                    "type": "string"
+                  },
+                  "pod": {
+                    "properties": {
+                      "name": {
+                        "maxLength": 253,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "namespace": {
+                        "maxLength": 253,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "uid": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "namespace",
+                      "name",
+                      "uid"
+                    ],
+                    "type": "object"
+                  },
+                  "session": {
+                    "type": "string"
+                  },
+                  "tenant": {
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "session",
+                  "tenant",
+                  "app"
+                ],
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "observer identity is immutable",
+                    "rule": "self == oldSelf"
+                  },
+                  {
+                    "message": "an execution observer names its Pod and placement",
+                    "rule": "has(self.pod) == has(self.placement)"
+                  }
+                ]
+              },
+              "status": {
+                "properties": {
+                  "active": {
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "busyMs": {
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "closed": {
+                    "type": "boolean"
+                  },
+                  "dateSeen": {
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "draining": {
+                    "type": "boolean"
+                  },
+                  "sequence": {
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "started": {
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "spec"
+            ],
+            "type": "object"
+          }
+        },
+        "served": true,
+        "storage": true,
+        "subresources": {
+          "status": {}
+        }
+      }
+    ]
+  }
+}

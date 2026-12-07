@@ -120,17 +120,19 @@ func (c *Controller) reap(ctx context.Context) error {
 	// Acknowledged observer records are retained briefly so retries can see the
 	// final response. Never collect an open gate because its heartbeat expired.
 	// A stale cache entry is safe here: deletion is fenced by resourceVersion.
-	items, e := c.cache.configMaps.ConfigMaps(c.Namespace).List(labels.SelectorFromSet(labels.Set{Kind: "traffic"}))
+	items, e := c.cache.traffic(labels.Set{Kind: "traffic"})
 	if e != nil {
 		return e
 	}
-	for _, cm := range items {
-		v, e := trafficValue(cm)
-		if e != nil {
-			return e
+	for _, r := range items {
+		if !final(r.value) || time.Now().UnixMilli()-int64(r.value.DateSeen) <= 600000 {
+			continue
 		}
-		if v.Closed && v.Active == 0 && time.Now().UnixMilli()-int64(v.DateSeen) > 600000 {
-			_ = c.Clients.Kube.CoreV1().ConfigMaps(c.Namespace).Delete(ctx, cm.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{ResourceVersion: Ptr(cm.ResourceVersion)}})
+		if r.observer != nil {
+			_ = c.Clients.Dynamic.Resource(Observers).Namespace(c.Namespace).Delete(ctx, r.observer.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{ResourceVersion: Ptr(r.observer.GetResourceVersion())}})
+		}
+		if r.legacy != nil {
+			_ = c.Clients.Kube.CoreV1().ConfigMaps(c.Namespace).Delete(ctx, r.legacy.Name, meta.DeleteOptions{Preconditions: &meta.Preconditions{ResourceVersion: Ptr(r.legacy.ResourceVersion)}})
 		}
 	}
 	return nil

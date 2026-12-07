@@ -3,7 +3,6 @@ package platform
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"time"
 
@@ -40,18 +39,11 @@ func (c *Controller) scale(ctx context.Context, a *unstructured.Unstructured, d 
 		_ = json.Unmarshal([]byte(persisted), &state)
 	}
 	current := *d.Spec.Replicas
-	records, e := c.cache.configMaps.ConfigMaps(c.Namespace).List(labels.SelectorFromSet(labels.Set{Kind: "traffic", AppUID: string(a.GetUID())}))
+	records, e := c.cache.traffic(labels.Set{Kind: "traffic", AppUID: string(a.GetUID())})
 	if e != nil {
 		return e
 	}
-	observations := []*wf.Traffic{}
-	for _, cm := range records {
-		o, e := trafficValue(cm)
-		if e != nil {
-			return fmt.Errorf("invalid traffic record")
-		}
-		observations = append(observations, o)
-	}
+	observations := trafficValues(records)
 	desired, next := evaluate(s, state, observations, current, now)
 	if desired < current {
 		// A waiting observer is persisted just before Wake raises replicas, but

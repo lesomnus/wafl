@@ -48,6 +48,7 @@ const Slots = core.ResourceName(Group + "/slots")
 const Memory = core.ResourceName(Group + "/memory")
 
 var Apps = schema.GroupVersionResource{Group: Group, Version: "v1alpha1", Resource: "apps"}
+var Observers = schema.GroupVersionResource{Group: Group, Version: "v1alpha1", Resource: "observers"}
 
 type Clients struct {
 	Kube     kubernetes.Interface

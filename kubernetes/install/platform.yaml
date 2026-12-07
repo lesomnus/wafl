@@ -21,7 +21,7 @@ metadata:
   name: wafl-controller
 rules:
   - apiGroups: [wafl.opt.td]
-    resources: [apps, apps/status]
+    resources: [apps, apps/status, observers, observers/status]
     verbs: [get, list, watch, create, update, patch, delete]
   - apiGroups: [apps]
     resources: [deployments, replicasets]
@@ -56,6 +56,9 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get]
+  - apiGroups: [wafl.opt.td]
+    resources: [observers]
+    verbs: [get, list, watch]
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
     verbs: [get, list, watch, create, update, patch]
@@ -208,6 +211,11 @@ spec:
         - name: proxy
           image: ghcr.io/lesomnus/wafl:latest
           args: [serve, proxy, --controller, http://wafl-controller.wafl-system.svc:8082]
+          env:
+            - name: WAFL_POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: WAFL_POD_UID
+              valueFrom: {fieldRef: {fieldPath: metadata.uid}}
           ports: [{name: web, containerPort: 8080}, {name: health, containerPort: 8084}, {name: control, containerPort: 8085}]
           readinessProbe: {httpGet: {path: /health, port: health}, periodSeconds: 2, timeoutSeconds: 2}
           resources:

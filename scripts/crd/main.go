@@ -1,5 +1,7 @@
 // Generate the structural App CRD schema from WAFL's protobuf descriptors.
 // Kubernetes metadata/status and declarative validation are the only overlays.
+// The Observer CRD is a Kubernetes record of a Traffic observer, not a protobuf
+// message, so its schema is declared here beside the App schema.
 package main
 
 import (
@@ -173,6 +175,45 @@ func definition() object {
 	}}
 }
 
+// One Traffic observer. spec is its identity and never changes; status holds
+// the lifecycle facts. The counters in status are transitional: they move to
+// proxy statistics and leave this object in a later release.
+func observer() object {
+	str := func() object { return object{"type": "string"} }
+	count := func() object { return object{"type": "integer", "format": "int64", "minimum": 0} }
+	name := object{"type": "string", "minLength": 1, "maxLength": 253}
+	uid := object{"type": "string", "minLength": 1, "maxLength": 128}
+	spec := object{"type": "object", "required": []string{"id", "session", "tenant", "app"},
+		"x-kubernetes-validations": []any{
+			object{"rule": "self == oldSelf", "message": "observer identity is immutable"},
+			object{"rule": "has(self.pod) == has(self.placement)", "message": "an execution observer names its Pod and placement"},
+		},
+		"properties": object{
+			"id": str(), "session": str(), "tenant": name, "placement": str(), "activation": object{"type": "boolean"},
+			"app": object{"type": "object", "required": []string{"uid"}, "properties": object{"uid": uid, "name": name}},
+			"pod": object{"type": "object", "required": []string{"namespace", "name", "uid"}, "properties": object{"namespace": name, "name": name, "uid": uid}},
+		}}
+	status := object{"type": "object", "properties": object{
+		"draining": object{"type": "boolean"}, "closed": object{"type": "boolean"},
+		"sequence": count(), "active": count(), "started": count(), "busyMs": count(), "dateSeen": count(),
+	}}
+	return object{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": object{"name": "observers.wafl.opt.td"}, "spec": object{
+		"group": "wafl.opt.td", "scope": "Namespaced", "names": object{"kind": "Observer", "plural": "observers", "singular": "observer", "shortNames": []string{"wobs"}},
+		"versions": []any{object{"name": "v1alpha1", "served": true, "storage": true, "subresources": object{"status": object{}},
+			"additionalPrinterColumns": []any{
+				object{"name": "Pod", "type": "string", "jsonPath": ".spec.pod.name"},
+				object{"name": "Active", "type": "integer", "jsonPath": ".status.active"},
+				object{"name": "Draining", "type": "boolean", "jsonPath": ".status.draining"},
+				object{"name": "Closed", "type": "boolean", "jsonPath": ".status.closed"},
+				object{"name": "Age", "type": "date", "jsonPath": ".metadata.creationTimestamp"},
+			},
+			"schema": object{"openAPIV3Schema": object{"type": "object", "required": []string{"spec"}, "properties": object{
+				"apiVersion": object{"type": "string"}, "kind": object{"type": "string"}, "metadata": object{"type": "object"}, "spec": spec, "status": status,
+			}}},
+		}},
+	}}
+}
+
 func main() {
 	root := filepath.Join("..", "..")
 	data, err := os.ReadFile(filepath.Join(root, "generated/storage/descriptors.binpb"))
@@ -188,36 +229,32 @@ func main() {
 			register("."+f.GetPackage(), m)
 		}
 	}
-	if err := generateGo(root, &descriptors, len(os.Args) > 1 && os.Args[1] == "--check"); err != nil {
+	check := len(os.Args) > 1 && os.Args[1] == "--check"
+	if err := generateGo(root, &descriptors, check); err != nil {
 		panic(err)
 	}
-	data, err = json.MarshalIndent(definition(), "", "  ")
-	if err != nil {
-		panic(err)
-	}
-	data = append(data, '\n')
-	copyPath := filepath.Join(root, "kubernetes/install/apps.json")
-	if len(os.Args) > 1 && os.Args[1] == "--check" {
-		old, err := os.ReadFile(copyPath)
-		if err != nil || !bytes.Equal(old, data) {
-			panic("embedded App CRD is stale")
+	for name, crd := range map[string]object{"apps.json": definition(), "observers.json": observer()} {
+		data, err := json.MarshalIndent(crd, "", "  ")
+		if err != nil {
+			panic(err)
 		}
-	} else if err := os.WriteFile(copyPath, data, 0644); err != nil {
-		panic(err)
-	}
-	path := filepath.Join(root, "deploy/kubernetes/apps.json")
-	if len(os.Args) > 1 && os.Args[1] == "--check" {
-		old, err := os.ReadFile(path)
-		if err != nil || !bytes.Equal(old, data) {
-			fmt.Fprintln(os.Stderr, "App CRD is stale: run bash scripts/codegen.sh")
-			os.Exit(1)
+		data = append(data, '\n')
+		for _, dir := range []string{"kubernetes/install", "deploy/kubernetes"} {
+			path := filepath.Join(root, dir, name)
+			if check {
+				old, err := os.ReadFile(path)
+				if err != nil || !bytes.Equal(old, data) {
+					fmt.Fprintf(os.Stderr, "%s is stale: run bash scripts/codegen.sh\n", filepath.Join(dir, name))
+					os.Exit(1)
+				}
+				continue
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				panic(err)
+			}
+			if err := os.WriteFile(path, data, 0644); err != nil {
+				panic(err)
+			}
 		}
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		panic(err)
-	}
-	if err := os.WriteFile(path, data, 0644); err != nil {
-		panic(err)
 	}
 }

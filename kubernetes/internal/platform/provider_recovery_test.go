@@ -65,7 +65,7 @@ func TestRecoveryReadsEveryReservationPageAndPreservesOtherOwners(t *testing.T) 
 			mux.Handle(waflconnect.NewReservationServiceHandler(s))
 			server := httptest.NewServer(mux)
 			defer server.Close()
-			clients := &Clients{Kube: fake.NewClientset()}
+			clients := &Clients{Kube: fake.NewClientset(), Dynamic: fakeDynamic()}
 			p := NewProvider(clients, "node", server.URL, "system")
 			done, err := p.cleanup(context.Background(), pod, s.previous, time.Time{})
 			if s.pages.Load() != 2 {
