@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -478,5 +479,112 @@ func TestScrapeTargets(t *testing.T) {
 	}
 	if n := h.c.stats.waiting(ID(10, string(h.app.GetUID())), now+statsFresh+1000); n != 0 {
 		t.Fatalf("stale waiting %d", n)
+	}
+}
+
+// A waiting observer counts the cold-start requests its owner reports for the
+// App, at least the stored one. Owners that registered one observer per
+// request report as many requests as they hold observers, and those are not
+// multiplied: the observers together count what the owner reports, never
+// less than one each. Without a scrape each keeps the stored one.
+func TestWaitingObserversTakeQueuedRequests(t *testing.T) {
+	now := time.Now().UnixMilli()
+	other := types.UID("44444444-4444-4444-8444-444444444444")
+	app, second := ID(10, "app"), ID(10, "second")
+	s := &scraper{targets: map[types.UID]*proxyTarget{
+		proxyUID: {success: now, waiting: map[string]uint32{B64(app): 5, B64(second): 2}},
+		other:    {},
+	}, totals: map[string]*gateTotal{}}
+	waiting := func(name string, owner types.UID, app []byte) *wf.Traffic {
+		return &wf.Traffic{Id: ID(13, name), App: &wf.App{Id: app}, Activation: true, Active: 1, Started: 1, ProxyPodUid: string(owner)}
+	}
+	active := func(values ...*wf.Traffic) []uint32 {
+		out := []uint32{}
+		for _, o := range s.observations(values, now) {
+			out = append(out, o.Active)
+		}
+		return out
+	}
+	closed := waiting("closed", proxyUID, app)
+	closed.Active, closed.Closed = 0, true
+	cases := []struct {
+		name   string
+		values []*wf.Traffic
+		want   []uint32
+	}{
+		{"one per App", []*wf.Traffic{waiting("a", proxyUID, app)}, []uint32{5}},
+		{"per App", []*wf.Traffic{waiting("a", proxyUID, app), waiting("b", proxyUID, second)}, []uint32{5, 2}},
+		{"one per request", []*wf.Traffic{waiting("a", proxyUID, second), waiting("b", proxyUID, second)}, []uint32{1, 1}},
+		{"split", []*wf.Traffic{waiting("a", proxyUID, app), waiting("b", proxyUID, app), closed}, []uint32{4, 1, 0}},
+		{"more observers than reported", []*wf.Traffic{waiting("a", proxyUID, second), waiting("b", proxyUID, second), waiting("c", proxyUID, second)}, []uint32{1, 1, 1}},
+		{"not scraped", []*wf.Traffic{waiting("a", other, app)}, []uint32{1}},
+		{"unknown owner", []*wf.Traffic{waiting("a", "66666666-6666-4666-8666-666666666666", app)}, []uint32{1}},
+		{"without owner", []*wf.Traffic{waiting("a", "", app)}, []uint32{1}},
+	}
+	for _, c := range cases {
+		if got := active(c.values...); !slices.Equal(got, c.want) {
+			t.Errorf("%s: active %v, want %v", c.name, got, c.want)
+		}
+	}
+	s.targets[proxyUID].waiting = map[string]uint32{}
+	if got := active(waiting("a", proxyUID, app)); !slices.Equal(got, []uint32{1}) {
+		t.Errorf("nothing reported: active %v", got)
+	}
+}
+
+// A cold-start burst behind one waiting observer scales as the same burst
+// with one observer per request did.
+func TestQueuedRequestsScaleUp(t *testing.T) {
+	ctx := context.Background()
+	proxy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
+	h := pullFixture(t, 1, map[string]any{"min": int64(0), "max": int64(4), "target": int64(1)}, proxy)
+	h.observe(t, "waiting", proxy, time.Now(), true, nil)
+	h.c.scrape(ctx)
+	if r := h.evaluate(t); r != 1 {
+		t.Fatalf("one waiting request scaled to %d", r)
+	}
+	proxy.mu.Lock()
+	proxy.waiting = map[string]uint32{B64(ID(10, string(h.app.GetUID()))): 3}
+	proxy.mu.Unlock()
+	h.c.scrape(ctx)
+	if r := h.evaluate(t); r != 2 {
+		t.Fatalf("three waiting requests scaled to %d", r)
+	}
+}
+
+// The cold-start sequence of one connection: a waiting observer, then the
+// execution observer that admits the connection, then the waiting observer's
+// closure. The proxy reports a waiting observer's busy time only with its
+// closure, all of the wait at once; read as load over one evaluation period
+// it would scale an App serving one idle connection past one execution.
+func TestWaitingObserverClosureIsNotLoad(t *testing.T) {
+	ctx := context.Background()
+	proxy := newFakeProxy(t, "wafl-proxy-0", proxyUID, true)
+	h := pullFixture(t, 1, map[string]any{"min": int64(0), "max": int64(2), "target": int64(2), "upMs": int64(500), "downMs": int64(1000), "idleMs": int64(3000)}, proxy)
+	waiting := h.observe(t, "waiting", proxy, time.Now().Add(-5*time.Second), true, nil)
+	gate := h.observe(t, "gate", proxy, time.Now(), false, nil)
+	proxy.set("first")
+	h.c.scrape(ctx)
+	proxy.set("first", gateSample{ID: B64(gate), Active: 1, Started: 1})
+	h.c.scrape(ctx)
+	if r := h.evaluate(t); r != 1 {
+		t.Fatalf("one connection scaled to %d", r)
+	}
+	if _, e := h.c.Traffic.Report(ctx, report(waiting, 10, 0, 1, 5000, true)); e != nil {
+		t.Fatal(e)
+	}
+	eventually(t, "closure not cached", func() bool {
+		items, _ := h.c.cache.traffic(labels.Set{Kind: "traffic"})
+		for _, r := range items {
+			if r.value.Activation && final(r.value) {
+				return true
+			}
+		}
+		return false
+	})
+	proxy.set("first", gateSample{ID: B64(gate), Active: 1, Started: 1, BusyMs: 1000})
+	h.c.scrape(ctx)
+	if r := h.evaluate(t); r != 1 {
+		t.Fatalf("the closed wait scaled one connection to %d", r)
 	}
 }

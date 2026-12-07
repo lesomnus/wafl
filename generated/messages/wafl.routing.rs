@@ -207,6 +207,8 @@ pub struct Route {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub suspended: bool,
+    /// Cold-start requests this proxy queues for the App before refusing more.
+    ///
     /// Field 7: `waiting`
     #[serde(
         rename = "waiting",

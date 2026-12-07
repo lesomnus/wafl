@@ -2329,6 +2329,8 @@ pub struct ScalingView<'a> {
     pub down_ms: u64,
     /// Field 6: `idle_ms`
     pub idle_ms: u64,
+    /// Cold-start requests each proxy replica queues for the App; zero is 128.
+    ///
     /// Field 7: `waiting`
     pub waiting: u32,
     /// Field 8: `wait_ms`
@@ -2704,6 +2706,8 @@ impl ScalingOwnedView {
     pub fn idle_ms(&self) -> u64 {
         self.0.reborrow().idle_ms
     }
+    /// Cold-start requests each proxy replica queues for the App; zero is 128.
+    ///
     /// Field 7: `waiting`
     #[must_use]
     pub fn waiting(&self) -> u32 {

@@ -32,10 +32,10 @@ TLS를 종료하는 기존 ingress 뒤에 배치할 수도 있습니다. 일반 
 
 1. 프록시는 controller의 `GET /proxy`에서 `Routing` protobuf JSON 전체 snapshot을 250ms 간격으로 받습니다. App ID, tenant, hostname/port, 후보 placement와 endpoint만 포함합니다. 환경 변수·Secret·번들은 포함하지 않습니다.
 2. HTTP는 Host/`:authority`, 일반 TCP는 수신 포트로 App을 고릅니다. 준비된 실행이 있으면 placement의 `TrafficService.Add` 등록을 확인하고 직접 전달합니다. 정상 경로의 각 요청마다 controller RPC를 호출하지 않습니다.
-3. 실행이 없으면 App을 지정한 `TrafficService.Add`로 대기 요청을 기록하고 `AppService.Wake`를 호출합니다. Wake는 0→1 기동 요청을 중복 방지하며 고정 0개 App은 기동하지 않습니다. 요청 본문과 TCP 데이터는 프록시에 남습니다.
-4. 준비된 endpoint가 snapshot에 나타나면 placement 관측을 등록한 뒤 대기 관측을 종료하고 전달합니다. 기다리는 동안 App ID가 바뀌면 새 App에 요청을 넘기지 않습니다.
+3. 실행이 없으면 대기 요청을 프록시 메모리의 App별 대기열에 둡니다. 대기열이 비어 있을 때 들어온 첫 요청만 App을 지정한 `TrafficService.Add`로 대기 관측을 하나 등록하고, 이후 요청은 그 관측을 함께 씁니다. 등록이 저장된 뒤 `AppService.Wake`를 호출합니다. Wake는 0→1 기동 요청을 중복 방지하며 고정 0개 App은 기동하지 않습니다. 요청 본문과 TCP 데이터는 프록시에 남습니다.
+4. 준비된 endpoint가 snapshot에 나타나면 placement 관측을 등록한 뒤 전달합니다. 대기 관측은 마지막 대기 요청이 끝날 때(전달, 취소, 시간 초과) 종료합니다. 그 뒤에 들어온 cold-start 요청은 새 대기 관측을 등록합니다. 기다리는 동안 App ID가 바뀌면 새 App에 요청을 넘기지 않습니다.
 
-`scaling.waiting`은 앱 전체 대기 상한, `scaling.waitMs`는 대기 시간입니다. 프록시 capacity도 별도로 적용됩니다. gRPC deadline과 HTTP/2 stream 취소는 준비 대기에 적용합니다. 일반 TCP의 FIN은 송신 반쪽 종료일 수 있으므로 요청 취소로 간주하지 않습니다. 대기 중 데이터를 모두 메모리에 읽어 두지 않으며, TCP 양방향 전달은 반닫힘을 보존합니다.
+`scaling.waiting`은 프록시 replica마다 이 App에 대해 붙잡아 두는 대기 요청 상한이고(앱 전체 합계가 아님), 넘는 요청은 HTTP 429/gRPC RESOURCE_EXHAUSTED로 거절합니다. `scaling.waitMs`는 대기 시간입니다. 프록시 capacity도 별도로 적용됩니다. gRPC deadline과 HTTP/2 stream 취소는 준비 대기에 적용합니다. 일반 TCP의 FIN은 송신 반쪽 종료일 수 있으므로 요청 취소로 간주하지 않습니다. 대기 중 데이터를 모두 메모리에 읽어 두지 않으며, TCP 양방향 전달은 반닫힘을 보존합니다.
 
 HTTP/1 keep-alive와 HTTP/2 연결 풀을 사용합니다. 풀이 다른 실행 세대로 넘어가지 않도록 관측 gate별로 분리합니다. HTTP/gRPC와 TCP 모두 전달을 시작한 데이터를 다른 실행에 재전송하지 않습니다.
 
@@ -66,7 +66,7 @@ HTTP/1 keep-alive와 HTTP/2 연결 풀을 사용합니다. 풀이 다른 실행 
 
 - `session`: 프록시 프로세스마다 새로 만드는 UUID입니다. 재시작하면 바뀌고 모든 카운터가 0부터 다시 시작합니다. 소비자는 (`session`, observer `id`)를 시계열 키로 쓰고, 증가량은 같은 키 안에서만 계산합니다. 관측 등록(`TrafficService.Add`)의 `session`은 지금처럼 gate마다 따로 만들며 이 값과 다릅니다.
 - `observers`: 등록을 마친 실행별 gate입니다. `id`는 `TrafficService.Add`의 Traffic ID, `placement.id`·`app.id`는 base64 ID, `tenant`는 라우팅의 tenant입니다. `active`·`started`·`busyMs`·`closed`는 `TrafficService.Report`와 같은 계산과 표기(64비트 값은 문자열)를 씁니다. `busyMs`는 읽는 시점까지 적분한 값이므로 마지막 Report 값 이상입니다. 종료가 확인된 gate는 목록에서 빠집니다.
-- `apps`: App별로 닫히지 않은 cold-start 대기 요청 수입니다. 대기 요청이 없는 App은 나오지 않습니다. 대기 요청은 `observers`에 포함하지 않습니다.
+- `apps`: App별 cold-start 대기 **요청** 수입니다(대기 관측 수가 아님). 대기 요청이 없는 App은 나오지 않습니다. 대기 요청과 대기 관측은 `observers`에 포함하지 않습니다.
 
 응답에는 ID와 카운터만 있고 App manifest·환경 변수·Secret은 없습니다. 다만 App별 부하가 드러나므로 controller만 접근하게 합니다. 설치 매니페스트는 proxy 컨테이너에 `control` 포트(8085)를 열기만 하고 Service로 공개하지 않습니다. NetworkPolicy를 지원하는 CNI에서는 다음처럼 제한할 수 있습니다. Pod을 고르는 정책은 나열하지 않은 수신을 모두 막으므로 App 포트와 readiness 포트도 함께 허용합니다. TLS 리스너를 쓰면 그 포트도 추가합니다.
 
