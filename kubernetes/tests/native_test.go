@@ -537,6 +537,7 @@ func TestNativePlatform(t *testing.T) {
 			}
 		}
 		s.catalog(old)
+		t.Fatal("forced failure to exercise diagnostics")
 		if e = os.WriteFile(secret, []byte("rotated-secret"), 0600); e != nil {
 			t.Fatal(e)
 		}
