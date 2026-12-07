@@ -274,6 +274,36 @@ async fn direct_sockets_accept_nonloopback_without_routing_headers_and_do_not_re
     runner.shutdown().await;
 }
 
+// A client that gives up on a request, as a gateway does once its own client
+// disconnects, must not end the guest. The e2e suite saw the guest exit and
+// its execution fail with the direct endpoint still claimed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn direct_socket_guest_survives_clients_that_reset_their_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let runner = Runner::new(&direct_config(root.path(), 4, false))
+        .await
+        .unwrap();
+    let a = add(&runner, root.path(), "reset", "socket").await;
+    for request in [
+        &b""[..],
+        &b"GET / HTTP/1.1\r\nHost: same.example\r\n\r\n"[..],
+    ] {
+        for _ in 0..3 {
+            let mut socket = TcpStream::connect(&a.endpoint.address).await.unwrap();
+            socket.write_all(request).await.unwrap();
+            // Close with RST instead of FIN.
+            socket.set_zero_linger().unwrap();
+            drop(socket);
+        }
+    }
+    // The guest serves connections in order, so this answer comes after it
+    // handled every reset connection.
+    assert!(text(&a, "/").await.starts_with(b"reset:"));
+    assert_eq!(runner.snapshot(&a.id).unwrap().phase, Phase::Running);
+    release(&runner, &a).await;
+    runner.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_drain_requires_gateway_ack_and_fences_stale_release_before_port_reuse() {
     let root = tempfile::tempdir().unwrap();
