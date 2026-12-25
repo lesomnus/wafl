@@ -131,6 +131,8 @@ pub mod __buffa {
         reg.register_json_any(super::__SECRET_JSON_ANY);
         reg.register_json_any(super::__SECRET_KEY_REF_JSON_ANY);
         reg.register_json_any(super::__APP_JSON_ANY);
+        reg.register_json_any(super::__PREVIEWS_JSON_ANY);
+        reg.register_json_any(super::__PREVIEW_JSON_ANY);
         reg.register_json_any(super::__LISTENER_JSON_ANY);
         reg.register_json_any(super::__APP_STATUS_JSON_ANY);
         reg.register_json_any(super::__PROBE_JSON_ANY);
@@ -300,6 +302,14 @@ pub use self::__buffa::view::SecretKeyRefOwnedView;
 pub use self::__buffa::view::AppView;
 #[doc(inline)]
 pub use self::__buffa::view::AppOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::PreviewsView;
+#[doc(inline)]
+pub use self::__buffa::view::PreviewsOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::PreviewView;
+#[doc(inline)]
+pub use self::__buffa::view::PreviewOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::ListenerView;
 #[doc(inline)]

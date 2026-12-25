@@ -174,6 +174,26 @@ func appValue(object *unstructured.Unstructured) (*wf.App, error) {
 			v.Status.Reason, _ = condition["reason"].(string)
 			v.Status.Message, _ = condition["message"].(string)
 		}
+		if condition["type"] == "Previews" && condition["status"] == "False" {
+			v.Status.PreviewsMessage, _ = condition["message"].(string)
+		}
+	}
+	for _, m := range statusPreviews(object) {
+		entry, ok := m.(map[string]any)
+		if !ok {
+			continue
+		}
+		text := func(key string) string { s, _ := entry[key].(string); return s }
+		change, _, _ := unstructured.NestedInt64(entry, "dateChange")
+		expire, _, _ := unstructured.NestedInt64(entry, "dateExpire")
+		v.Status.Previews = append(v.Status.Previews, &wf.Preview{Alias: text("alias"), Tag: text("tag"), Digest: text("digest"), App: text("app"), Domain: text("domain"), State: text("state"), Message: text("message"), DateChange: uint64(max(0, change)), DateExpire: uint64(max(0, expire))})
+	}
+	if object.GetLabels()[PreviewOf] != "" {
+		for _, ref := range object.GetOwnerReferences() {
+			if ref.Kind == "App" {
+				v.Status.PreviewOf = ref.Name
+			}
+		}
 	}
 	return v, nil
 }
@@ -190,7 +210,7 @@ func appSpec(v *wf.App) (map[string]any, error) {
 	}
 	for key := range out {
 		switch key {
-		case "name", "domain", "manifest", "replicas", "scaling", "secrets", "readiness", "rollout", "listeners":
+		case "name", "domain", "manifest", "replicas", "scaling", "secrets", "readiness", "rollout", "listeners", "previews":
 		default:
 			delete(out, key)
 		}
@@ -285,6 +305,9 @@ func validateAppValue(ctx context.Context, v *wf.App) error {
 	if _, e = decodeApp(&unstructured.Unstructured{Object: map[string]any{"spec": spec}}); e != nil {
 		return invalidApp("invalid App declaration: " + e.Error())
 	}
+	if e = validPreviews(v); e != nil {
+		return invalidApp("invalid App declaration: " + e.Error())
+	}
 	return nil
 }
 func (a *AppAPI) importValues(ctx context.Context, ns string, v *wf.App) error {
@@ -320,6 +343,15 @@ func (a *AppAPI) importValues(ctx context.Context, ns string, v *wf.App) error {
 	}
 	v.SecretValues = nil
 	return nil
+}
+
+// A preview follows its owner's declaration and a registry tag. A change made
+// to it directly would be undone at the next reading.
+func managedPreview(object *unstructured.Unstructured) error {
+	if object.GetLabels()[PreviewOf] == "" {
+		return nil
+	}
+	return connect.NewError(connect.CodeFailedPrecondition, errors.New("this App is a preview; change its owner's previews or the registry tag"))
 }
 func (a *AppAPI) Add(ctx context.Context, r *connect.Request[wf.AppAddRequest]) (*connect.Response[wf.App], error) {
 	ns, e := a.tenant(ctx, r.Header())
@@ -420,6 +452,9 @@ func (a *AppAPI) change(ctx context.Context, header http.Header, ref *wf.AppRef,
 	if object.GetDeletionTimestamp() != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("App is being removed"))
 	}
+	if e = managedPreview(object); e != nil {
+		return nil, e
+	}
 	if e = revision(header, object); e != nil {
 		return nil, e
 	}
@@ -516,6 +551,9 @@ func (a *AppAPI) Erase(ctx context.Context, r *connect.Request[wf.AppRef]) (*con
 		return connect.NewResponse(&wf.AppEraseResponse{Erased: Ptr(false)}), nil
 	}
 	if e != nil {
+		return nil, e
+	}
+	if e = managedPreview(object); e != nil {
 		return nil, e
 	}
 	if e = revision(r.Header(), object); e != nil {

@@ -251,6 +251,13 @@
           "kind": "JSON",
           "collection": "list",
           "immutable": true
+        },
+        {
+          "name": "previews",
+          "json": "previews",
+          "number": 26,
+          "kind": "JSON",
+          "nullable": true
         }
       ],
       "indexes": []

@@ -69,6 +69,13 @@ pub struct AppView<'a> {
         'a,
         super::super::__buffa::view::ListenerView<'a>,
     >,
+    /// Optional previews of an HTTP App: one short-lived App per registry tag,
+    /// served at \<alias\>--\<domain\>. The controller creates and removes them.
+    ///
+    /// Field 26: `previews`
+    pub previews: ::buffa::MessageFieldView<
+        super::super::__buffa::view::PreviewsView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for AppView<'a> {
@@ -308,6 +315,27 @@ impl<'a> ::buffa::MessageView<'a> for AppView<'a> {
                     }
                 }
             }
+            26u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.previews.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.previews = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::PreviewsView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             20u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -482,6 +510,14 @@ impl<'a> ::buffa::MessageView<'a> for AppView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            previews: match self.previews.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::Previews,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -599,6 +635,14 @@ impl<'a> ::buffa::ViewEncode<'a> for AppView<'a> {
                 += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if self.previews.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.previews.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -689,6 +733,10 @@ impl<'a> ::buffa::ViewEncode<'a> for AppView<'a> {
         for v in &self.listeners {
             ::buffa::types::put_len_delimited_header(25u32, __cache.consume_next(), buf);
             v.write_to(__cache, buf);
+        }
+        if self.previews.is_set() {
+            ::buffa::types::put_len_delimited_header(26u32, __cache.consume_next(), buf);
+            self.previews.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -800,6 +848,11 @@ impl<'__a> ::serde::Serialize for AppView<'__a> {
         }
         if !self.listeners.is_empty() {
             __map.serialize_entry("listeners", &*self.listeners)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.previews.as_option() {
+                __map.serialize_entry("previews", __v)?;
+            }
         }
         __map.end()
     }
@@ -1009,6 +1062,16 @@ impl AppOwnedView {
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::ListenerView<'_>> {
         &self.0.reborrow().listeners
     }
+    /// Optional previews of an HTTP App: one short-lived App per registry tag,
+    /// served at \<alias\>--\<domain\>. The controller creates and removes them.
+    ///
+    /// Field 26: `previews`
+    #[must_use]
+    pub fn previews(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::PreviewsView<'_>> {
+        &self.0.reborrow().previews
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<AppView<'static>>> for AppOwnedView {
     fn from(inner: ::buffa::OwnedView<AppView<'static>>) -> Self {
@@ -1030,6 +1093,849 @@ impl ::buffa::HasMessageView for super::super::App {
     type ViewHandle = AppOwnedView;
 }
 impl ::serde::Serialize for AppOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct PreviewsView<'a> {
+    /// OCI repository whose tags are read: \[<http://|https://]host[:port]/name,>
+    /// https without a scheme. Read anonymously, as the runner reads the bundle.
+    ///
+    /// Field 1: `source`
+    pub source: &'a str,
+    /// Tag pattern: a prefix and a final "*". The part "*" matches names the
+    /// preview. Omitted is "preview-*".
+    ///
+    /// Field 2: `tags`
+    pub tags: &'a str,
+    /// Previews kept at once, the most recently changed first; zero is 5, at most 50.
+    ///
+    /// Field 3: `max`
+    pub max: u32,
+    /// A preview is withdrawn this long after its tag last changed. Zero never expires.
+    ///
+    /// Field 4: `ttl_ms`
+    pub ttl_ms: u64,
+    /// Secret references for previews only. The App's own secrets are not inherited:
+    /// whoever can push a tag runs code with what a preview is given.
+    ///
+    /// Field 5: `secrets`
+    pub secrets: ::buffa::RepeatedView<'a, super::super::__buffa::view::SecretView<'a>>,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for PreviewsView<'a> {
+    type Owned = super::super::Previews;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.source = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.tags = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.max = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.ttl_ms = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                view.secrets
+                    .push(
+                        <super::super::__buffa::view::SecretView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::Previews, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::Previews, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::Previews {
+            source: self.source.to_string(),
+            tags: self.tags.to_string(),
+            max: self.max,
+            ttl_ms: self.ttl_ms,
+            secrets: self
+                .secrets
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for PreviewsView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if !self.source.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.source) as u32;
+        }
+        if !self.tags.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.tags) as u32;
+        }
+        if self.max != 0u32 {
+            size += 1u32 + ::buffa::types::uint32_encoded_len(self.max) as u32;
+        }
+        if self.ttl_ms != 0u64 {
+            size += 1u32 + ::buffa::types::uint64_encoded_len(self.ttl_ms) as u32;
+        }
+        for v in &self.secrets {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.source.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.source, buf);
+        }
+        if !self.tags.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.tags, buf);
+        }
+        if self.max != 0u32 {
+            ::buffa::types::put_uint32_field(3u32, self.max, buf);
+        }
+        if self.ttl_ms != 0u64 {
+            ::buffa::types::put_uint64_field(4u32, self.ttl_ms, buf);
+        }
+        for v in &self.secrets {
+            ::buffa::types::put_len_delimited_header(5u32, __cache.consume_next(), buf);
+            v.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for PreviewsView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.source) {
+            __map.serialize_entry("source", self.source)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.tags) {
+            __map.serialize_entry("tags", self.tags)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.max) {
+            __map.serialize_entry("max", &::buffa::json_helpers::ProtoJson(&self.max))?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.ttl_ms) {
+            __map
+                .serialize_entry(
+                    "ttlMs",
+                    &::buffa::json_helpers::ProtoJson(&self.ttl_ms),
+                )?;
+        }
+        if !self.secrets.is_empty() {
+            __map.serialize_entry("secrets", &*self.secrets)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for PreviewsView<'a> {
+    const PACKAGE: &'static str = "wafl";
+    const NAME: &'static str = "Previews";
+    const FULL_NAME: &'static str = "wafl.Previews";
+    const TYPE_URL: &'static str = "type.googleapis.com/wafl.Previews";
+}
+::buffa::impl_default_view_instance!(PreviewsView);
+::buffa::impl_view_reborrow!(PreviewsView);
+/** Self-contained, `'static` owned view of a `Previews` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`PreviewsView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`PreviewsView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct PreviewsOwnedView(::buffa::OwnedView<PreviewsView<'static>>);
+impl PreviewsOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(PreviewsOwnedView(::buffa::OwnedView::decode(bytes)?))
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            PreviewsOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::Previews,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            PreviewsOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`PreviewsView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &PreviewsView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if re-materializing preserved unknown fields
+    /// fails (e.g. the unknown-field limit is exceeded).
+    pub fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::Previews, ::buffa::DecodeError> {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// OCI repository whose tags are read: \[<http://|https://]host[:port]/name,>
+    /// https without a scheme. Read anonymously, as the runner reads the bundle.
+    ///
+    /// Field 1: `source`
+    #[must_use]
+    pub fn source(&self) -> &'_ str {
+        self.0.reborrow().source
+    }
+    /// Tag pattern: a prefix and a final "*". The part "*" matches names the
+    /// preview. Omitted is "preview-*".
+    ///
+    /// Field 2: `tags`
+    #[must_use]
+    pub fn tags(&self) -> &'_ str {
+        self.0.reborrow().tags
+    }
+    /// Previews kept at once, the most recently changed first; zero is 5, at most 50.
+    ///
+    /// Field 3: `max`
+    #[must_use]
+    pub fn max(&self) -> u32 {
+        self.0.reborrow().max
+    }
+    /// A preview is withdrawn this long after its tag last changed. Zero never expires.
+    ///
+    /// Field 4: `ttl_ms`
+    #[must_use]
+    pub fn ttl_ms(&self) -> u64 {
+        self.0.reborrow().ttl_ms
+    }
+    /// Secret references for previews only. The App's own secrets are not inherited:
+    /// whoever can push a tag runs code with what a preview is given.
+    ///
+    /// Field 5: `secrets`
+    #[must_use]
+    pub fn secrets(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::SecretView<'_>> {
+        &self.0.reborrow().secrets
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<PreviewsView<'static>>>
+for PreviewsOwnedView {
+    fn from(inner: ::buffa::OwnedView<PreviewsView<'static>>) -> Self {
+        PreviewsOwnedView(inner)
+    }
+}
+impl ::core::convert::From<PreviewsOwnedView>
+for ::buffa::OwnedView<PreviewsView<'static>> {
+    fn from(wrapper: PreviewsOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<PreviewsView<'static>>>
+for PreviewsOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<PreviewsView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::Previews {
+    type View<'a> = PreviewsView<'a>;
+    type ViewHandle = PreviewsOwnedView;
+}
+impl ::serde::Serialize for PreviewsOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// One registry tag that matched. Times are Unix milliseconds.
+#[derive(Clone, Debug, Default)]
+pub struct PreviewView<'a> {
+    /// Field 1: `alias`
+    pub alias: &'a str,
+    /// Field 2: `tag`
+    pub tag: &'a str,
+    /// Bundle digest the tag resolved to.
+    ///
+    /// Field 3: `digest`
+    pub digest: &'a str,
+    /// Alias and domain of the preview App; set while state is "Active".
+    ///
+    /// Field 4: `app`
+    pub app: &'a str,
+    /// Field 5: `domain`
+    pub domain: &'a str,
+    /// "Active", "Expired", "OverLimit", "Conflict", "Invalid" or "Rejected".
+    ///
+    /// Field 6: `state`
+    pub state: &'a str,
+    /// Field 7: `message`
+    pub message: &'a str,
+    /// When the tag was first seen with this digest.
+    ///
+    /// Field 8: `date_change`
+    pub date_change: u64,
+    /// Zero without a ttl.
+    ///
+    /// Field 9: `date_expire`
+    pub date_expire: u64,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for PreviewView<'a> {
+    type Owned = super::super::Preview;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.alias = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.tag = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.digest = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.app = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.domain = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.state = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.message = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.date_change = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.date_expire = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::Preview, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::Preview, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::Preview {
+            alias: self.alias.to_string(),
+            tag: self.tag.to_string(),
+            digest: self.digest.to_string(),
+            app: self.app.to_string(),
+            domain: self.domain.to_string(),
+            state: self.state.to_string(),
+            message: self.message.to_string(),
+            date_change: self.date_change,
+            date_expire: self.date_expire,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for PreviewView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if !self.alias.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.alias) as u32;
+        }
+        if !self.tag.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.tag) as u32;
+        }
+        if !self.digest.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.digest) as u32;
+        }
+        if !self.app.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.app) as u32;
+        }
+        if !self.domain.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.domain) as u32;
+        }
+        if !self.state.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.state) as u32;
+        }
+        if !self.message.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.message) as u32;
+        }
+        if self.date_change != 0u64 {
+            size += 1u32 + ::buffa::types::uint64_encoded_len(self.date_change) as u32;
+        }
+        if self.date_expire != 0u64 {
+            size += 1u32 + ::buffa::types::uint64_encoded_len(self.date_expire) as u32;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.alias.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.alias, buf);
+        }
+        if !self.tag.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.tag, buf);
+        }
+        if !self.digest.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.digest, buf);
+        }
+        if !self.app.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.app, buf);
+        }
+        if !self.domain.is_empty() {
+            ::buffa::types::put_string_field(5u32, &self.domain, buf);
+        }
+        if !self.state.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.state, buf);
+        }
+        if !self.message.is_empty() {
+            ::buffa::types::put_string_field(7u32, &self.message, buf);
+        }
+        if self.date_change != 0u64 {
+            ::buffa::types::put_uint64_field(8u32, self.date_change, buf);
+        }
+        if self.date_expire != 0u64 {
+            ::buffa::types::put_uint64_field(9u32, self.date_expire, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for PreviewView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.alias) {
+            __map.serialize_entry("alias", self.alias)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.tag) {
+            __map.serialize_entry("tag", self.tag)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.digest) {
+            __map.serialize_entry("digest", self.digest)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.app) {
+            __map.serialize_entry("app", self.app)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.domain) {
+            __map.serialize_entry("domain", self.domain)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.state) {
+            __map.serialize_entry("state", self.state)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.message) {
+            __map.serialize_entry("message", self.message)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.date_change) {
+            __map
+                .serialize_entry(
+                    "dateChange",
+                    &::buffa::json_helpers::ProtoJson(&self.date_change),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.date_expire) {
+            __map
+                .serialize_entry(
+                    "dateExpire",
+                    &::buffa::json_helpers::ProtoJson(&self.date_expire),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for PreviewView<'a> {
+    const PACKAGE: &'static str = "wafl";
+    const NAME: &'static str = "Preview";
+    const FULL_NAME: &'static str = "wafl.Preview";
+    const TYPE_URL: &'static str = "type.googleapis.com/wafl.Preview";
+}
+::buffa::impl_default_view_instance!(PreviewView);
+::buffa::impl_view_reborrow!(PreviewView);
+/** Self-contained, `'static` owned view of a `Preview` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`PreviewView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`PreviewView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct PreviewOwnedView(::buffa::OwnedView<PreviewView<'static>>);
+impl PreviewOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(PreviewOwnedView(::buffa::OwnedView::decode(bytes)?))
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            PreviewOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::Preview,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            PreviewOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`PreviewView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &PreviewView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if re-materializing preserved unknown fields
+    /// fails (e.g. the unknown-field limit is exceeded).
+    pub fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::Preview, ::buffa::DecodeError> {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `alias`
+    #[must_use]
+    pub fn alias(&self) -> &'_ str {
+        self.0.reborrow().alias
+    }
+    /// Field 2: `tag`
+    #[must_use]
+    pub fn tag(&self) -> &'_ str {
+        self.0.reborrow().tag
+    }
+    /// Bundle digest the tag resolved to.
+    ///
+    /// Field 3: `digest`
+    #[must_use]
+    pub fn digest(&self) -> &'_ str {
+        self.0.reborrow().digest
+    }
+    /// Alias and domain of the preview App; set while state is "Active".
+    ///
+    /// Field 4: `app`
+    #[must_use]
+    pub fn app(&self) -> &'_ str {
+        self.0.reborrow().app
+    }
+    /// Field 5: `domain`
+    #[must_use]
+    pub fn domain(&self) -> &'_ str {
+        self.0.reborrow().domain
+    }
+    /// "Active", "Expired", "OverLimit", "Conflict", "Invalid" or "Rejected".
+    ///
+    /// Field 6: `state`
+    #[must_use]
+    pub fn state(&self) -> &'_ str {
+        self.0.reborrow().state
+    }
+    /// Field 7: `message`
+    #[must_use]
+    pub fn message(&self) -> &'_ str {
+        self.0.reborrow().message
+    }
+    /// When the tag was first seen with this digest.
+    ///
+    /// Field 8: `date_change`
+    #[must_use]
+    pub fn date_change(&self) -> u64 {
+        self.0.reborrow().date_change
+    }
+    /// Zero without a ttl.
+    ///
+    /// Field 9: `date_expire`
+    #[must_use]
+    pub fn date_expire(&self) -> u64 {
+        self.0.reborrow().date_expire
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<PreviewView<'static>>>
+for PreviewOwnedView {
+    fn from(inner: ::buffa::OwnedView<PreviewView<'static>>) -> Self {
+        PreviewOwnedView(inner)
+    }
+}
+impl ::core::convert::From<PreviewOwnedView>
+for ::buffa::OwnedView<PreviewView<'static>> {
+    fn from(wrapper: PreviewOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<PreviewView<'static>>>
+for PreviewOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<PreviewView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::Preview {
+    type View<'a> = PreviewView<'a>;
+    type ViewHandle = PreviewOwnedView;
+}
+impl ::serde::Serialize for PreviewOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -1314,6 +2220,22 @@ pub struct AppStatusView<'a> {
     pub reason: &'a str,
     /// Field 4: `message`
     pub message: &'a str,
+    /// Tags the previews declaration matched at the last successful reading.
+    ///
+    /// Field 5: `previews`
+    pub previews: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::PreviewView<'a>,
+    >,
+    /// Why the registry could not be read or the declaration is not served; empty when it is.
+    ///
+    /// Field 6: `previews_message`
+    pub previews_message: &'a str,
+    /// Alias of the App this one is a preview of. Such an App is changed only by
+    /// its owner's previews declaration and the registry.
+    ///
+    /// Field 7: `preview_of`
+    pub preview_of: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for AppStatusView<'a> {
@@ -1371,6 +2293,35 @@ impl<'a> ::buffa::MessageView<'a> for AppStatusView<'a> {
                 )?;
                 view.message = ::buffa::types::borrow_str(&mut cur)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.previews_message = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.preview_of = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                view.previews
+                    .push(
+                        <super::super::__buffa::view::PreviewView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -1397,6 +2348,13 @@ impl<'a> ::buffa::MessageView<'a> for AppStatusView<'a> {
             accepted: self.accepted,
             reason: self.reason.to_string(),
             message: self.message.to_string(),
+            previews: self
+                .previews
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            previews_message: self.previews_message.to_string(),
+            preview_of: self.preview_of.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -1404,7 +2362,7 @@ impl<'a> ::buffa::MessageView<'a> for AppStatusView<'a> {
 }
 impl<'a> ::buffa::ViewEncode<'a> for AppStatusView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u32;
@@ -1420,13 +2378,29 @@ impl<'a> ::buffa::ViewEncode<'a> for AppStatusView<'a> {
         if !self.message.is_empty() {
             size += 1u32 + ::buffa::types::string_encoded_len(&self.message) as u32;
         }
+        for v in &self.previews {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if !self.previews_message.is_empty() {
+            size
+                += 1u32
+                    + ::buffa::types::string_encoded_len(&self.previews_message) as u32;
+        }
+        if !self.preview_of.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.preview_of) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
     #[allow(clippy::needless_borrow)]
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::bytes::BufMut,
     ) {
         #[allow(unused_imports)]
@@ -1442,6 +2416,16 @@ impl<'a> ::buffa::ViewEncode<'a> for AppStatusView<'a> {
         }
         if !self.message.is_empty() {
             ::buffa::types::put_string_field(4u32, &self.message, buf);
+        }
+        for v in &self.previews {
+            ::buffa::types::put_len_delimited_header(5u32, __cache.consume_next(), buf);
+            v.write_to(__cache, buf);
+        }
+        if !self.previews_message.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.previews_message, buf);
+        }
+        if !self.preview_of.is_empty() {
+            ::buffa::types::put_string_field(7u32, &self.preview_of, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1479,6 +2463,15 @@ impl<'__a> ::serde::Serialize for AppStatusView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.message) {
             __map.serialize_entry("message", self.message)?;
+        }
+        if !self.previews.is_empty() {
+            __map.serialize_entry("previews", &*self.previews)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.previews_message) {
+            __map.serialize_entry("previewsMessage", self.previews_message)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.preview_of) {
+            __map.serialize_entry("previewOf", self.preview_of)?;
         }
         __map.end()
     }
@@ -1588,6 +2581,30 @@ impl AppStatusOwnedView {
     #[must_use]
     pub fn message(&self) -> &'_ str {
         self.0.reborrow().message
+    }
+    /// Tags the previews declaration matched at the last successful reading.
+    ///
+    /// Field 5: `previews`
+    #[must_use]
+    pub fn previews(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::PreviewView<'_>> {
+        &self.0.reborrow().previews
+    }
+    /// Why the registry could not be read or the declaration is not served; empty when it is.
+    ///
+    /// Field 6: `previews_message`
+    #[must_use]
+    pub fn previews_message(&self) -> &'_ str {
+        self.0.reborrow().previews_message
+    }
+    /// Alias of the App this one is a preview of. Such an App is changed only by
+    /// its owner's previews declaration and the registry.
+    ///
+    /// Field 7: `preview_of`
+    #[must_use]
+    pub fn preview_of(&self) -> &'_ str {
+        self.0.reborrow().preview_of
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<AppStatusView<'static>>>

@@ -249,6 +249,89 @@
                     "maxLength": 256,
                     "type": "string"
                   },
+                  "previews": {
+                    "properties": {
+                      "max": {
+                        "format": "int64",
+                        "maximum": 50,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "secrets": {
+                        "items": {
+                          "properties": {
+                            "env": {
+                              "maxLength": 128,
+                              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                              "type": "string",
+                              "x-kubernetes-validations": [
+                                {
+                                  "message": "PORT is reserved",
+                                  "rule": "self != 'PORT'"
+                                }
+                              ]
+                            },
+                            "secretKeyRef": {
+                              "properties": {
+                                "key": {
+                                  "maxLength": 253,
+                                  "minLength": 1,
+                                  "pattern": "^[a-zA-Z0-9_.-]+$",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "maxLength": 253,
+                                  "minLength": 1,
+                                  "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$",
+                                  "type": "string"
+                                },
+                                "optional": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "key"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "env",
+                            "secretKeyRef"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 64,
+                        "type": "array",
+                        "x-kubernetes-list-map-keys": [
+                          "env"
+                        ],
+                        "x-kubernetes-list-type": "map"
+                      },
+                      "source": {
+                        "maxLength": 512,
+                        "minLength": 1,
+                        "pattern": "^(https?://)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+$",
+                        "type": "string"
+                      },
+                      "tags": {
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*\\*$|^\\*$",
+                        "type": "string"
+                      },
+                      "ttlMs": {
+                        "format": "int64",
+                        "maximum": 31536000000,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "source"
+                    ],
+                    "type": "object"
+                  },
                   "readiness": {
                     "properties": {
                       "failures": {
@@ -441,6 +524,10 @@
                   {
                     "message": "routing kind is immutable; create a new App",
                     "rule": "has(self.domain) == has(oldSelf.domain) \u0026\u0026 has(self.listeners) == has(oldSelf.listeners)"
+                  },
+                  {
+                    "message": "previews need an HTTP domain",
+                    "rule": "!has(self.previews) || has(self.domain)"
                   }
                 ]
               },
@@ -504,6 +591,53 @@
                     "format": "int64",
                     "minimum": 0,
                     "type": "integer"
+                  },
+                  "previews": {
+                    "items": {
+                      "properties": {
+                        "alias": {
+                          "type": "string"
+                        },
+                        "app": {
+                          "type": "string"
+                        },
+                        "dateChange": {
+                          "format": "int64",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "dateExpire": {
+                          "format": "int64",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "digest": {
+                          "type": "string"
+                        },
+                        "domain": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "tag": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "tag"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 256,
+                    "type": "array",
+                    "x-kubernetes-list-map-keys": [
+                      "tag"
+                    ],
+                    "x-kubernetes-list-type": "map"
                   },
                   "ready": {
                     "format": "int64",

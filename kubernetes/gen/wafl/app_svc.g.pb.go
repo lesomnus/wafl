@@ -42,6 +42,7 @@ type AppAddRequest struct {
 	SecretValues  map[string]string      `protobuf:"bytes,23,rep,name=secret_values,json=secretValues" json:"secret_values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Status        *AppStatus             `protobuf:"bytes,24,opt,name=status" json:"status,omitempty"`
 	Listeners     []*Listener            `protobuf:"bytes,25,rep,name=listeners" json:"listeners,omitempty"`
+	Previews      *Previews              `protobuf:"bytes,26,opt,name=previews" json:"previews,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -191,6 +192,13 @@ func (x *AppAddRequest) GetStatus() *AppStatus {
 func (x *AppAddRequest) GetListeners() []*Listener {
 	if x != nil {
 		return x.Listeners
+	}
+	return nil
+}
+
+func (x *AppAddRequest) GetPreviews() *Previews {
+	if x != nil {
+		return x.Previews
 	}
 	return nil
 }
@@ -364,6 +372,7 @@ type AppSelect struct {
 	SecretValues  *bool                  `protobuf:"varint,23,opt,name=secret_values,json=secretValues" json:"secret_values,omitempty"`
 	Status        *bool                  `protobuf:"varint,24,opt,name=status" json:"status,omitempty"`
 	Listeners     *bool                  `protobuf:"varint,25,opt,name=listeners" json:"listeners,omitempty"`
+	Previews      *bool                  `protobuf:"varint,26,opt,name=previews" json:"previews,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -517,6 +526,13 @@ func (x *AppSelect) GetListeners() bool {
 	return false
 }
 
+func (x *AppSelect) GetPreviews() bool {
+	if x != nil && x.Previews != nil {
+		return *x.Previews
+	}
+	return false
+}
+
 type AppPatchRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ref           *AppRef                `protobuf:"bytes,1,opt,name=ref" json:"ref,omitempty"`
@@ -538,6 +554,8 @@ type AppPatchRequest struct {
 	SecretValues  map[string]string      `protobuf:"bytes,46,rep,name=secret_values,json=secretValues" json:"secret_values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Status        *AppStatus             `protobuf:"bytes,48,opt,name=status" json:"status,omitempty"`
 	StatusNull    *bool                  `protobuf:"varint,49,opt,name=status_null,json=statusNull" json:"status_null,omitempty"`
+	Previews      *Previews              `protobuf:"bytes,52,opt,name=previews" json:"previews,omitempty"`
+	PreviewsNull  *bool                  `protobuf:"varint,53,opt,name=previews_null,json=previewsNull" json:"previews_null,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -701,6 +719,20 @@ func (x *AppPatchRequest) GetStatus() *AppStatus {
 func (x *AppPatchRequest) GetStatusNull() bool {
 	if x != nil && x.StatusNull != nil {
 		return *x.StatusNull
+	}
+	return false
+}
+
+func (x *AppPatchRequest) GetPreviews() *Previews {
+	if x != nil {
+		return x.Previews
+	}
+	return nil
+}
+
+func (x *AppPatchRequest) GetPreviewsNull() bool {
+	if x != nil && x.PreviewsNull != nil {
+		return *x.PreviewsNull
 	}
 	return false
 }
@@ -1089,7 +1121,7 @@ var File_wafl_app_svc_g_proto protoreflect.FileDescriptor
 
 const file_wafl_app_svc_g_proto_rawDesc = "" +
 	"\n" +
-	"\x14wafl/app_svc.g.proto\x12\x04wafl\x1a\torm.proto\x1a\x11patch/patch.proto\x1a\x0ewafl/app.proto\x1a\x1bwafl/app_source_svc.g.proto\x1a\x19wafl/instance_svc.g.proto\x1a\x0ewafl/log.proto\x1a\x13wafl/manifest.proto\x1a\x1ewafl/payday/tenant_svc.g.proto\x1a\x11wafl/secret.proto\"\xb7\x06\n" +
+	"\x14wafl/app_svc.g.proto\x12\x04wafl\x1a\torm.proto\x1a\x11patch/patch.proto\x1a\x0ewafl/app.proto\x1a\x1bwafl/app_source_svc.g.proto\x1a\x19wafl/instance_svc.g.proto\x1a\x0ewafl/log.proto\x1a\x13wafl/manifest.proto\x1a\x1ewafl/payday/tenant_svc.g.proto\x1a\x11wafl/secret.proto\"\xeb\x06\n" +
 	"\rAppAddRequest\x12\x16\n" +
 	"\x02id\x18\x01 \x01(\fB\x06\xea\x82\x16\x02\x10@R\x02id\x12'\n" +
 	"\x06tenant\x18\x02 \x01(\v2\x0f.wafl.TenantRefR\x06tenant\x12\x14\n" +
@@ -1108,7 +1140,8 @@ const file_wafl_app_svc_g_proto_rawDesc = "" +
 	"\arollout\x18\x16 \x01(\v2\r.wafl.RolloutB\x06\xea\x82\x16\x02\x10BR\arollout\x12R\n" +
 	"\rsecret_values\x18\x17 \x03(\v2%.wafl.AppAddRequest.SecretValuesEntryB\x06\xea\x82\x16\x02\x10BR\fsecretValues\x12/\n" +
 	"\x06status\x18\x18 \x01(\v2\x0f.wafl.AppStatusB\x06\xea\x82\x16\x02\x10BR\x06status\x124\n" +
-	"\tlisteners\x18\x19 \x03(\v2\x0e.wafl.ListenerB\x06\xea\x82\x16\x02\x10BR\tlisteners\x1a?\n" +
+	"\tlisteners\x18\x19 \x03(\v2\x0e.wafl.ListenerB\x06\xea\x82\x16\x02\x10BR\tlisteners\x122\n" +
+	"\bpreviews\x18\x1a \x01(\v2\x0e.wafl.PreviewsB\x06\xea\x82\x16\x02\x10BR\bpreviews\x1a?\n" +
 	"\x11SecretValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"X\n" +
@@ -1119,7 +1152,7 @@ const file_wafl_app_svc_g_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\fB\x06\xea\x82\x16\x02\x10@H\x00R\x02id\x12\x16\n" +
 	"\x05alias\x18\x04 \x01(\tH\x00R\x05alias\x12\x18\n" +
 	"\x06domain\x18\b \x01(\tH\x00R\x06domainB\x05\n" +
-	"\x03key\"\xeb\x03\n" +
+	"\x03key\"\x87\x04\n" +
 	"\tAppSelect\x12\x10\n" +
 	"\x03all\x18\x01 \x01(\bR\x03all\x12*\n" +
 	"\x06tenant\x18\x02 \x01(\v2\x12.wafl.TenantSelectR\x06tenant\x12\x14\n" +
@@ -1138,7 +1171,8 @@ const file_wafl_app_svc_g_proto_rawDesc = "" +
 	"\arollout\x18\x16 \x01(\bR\arollout\x12#\n" +
 	"\rsecret_values\x18\x17 \x01(\bR\fsecretValues\x12\x16\n" +
 	"\x06status\x18\x18 \x01(\bR\x06status\x12\x1c\n" +
-	"\tlisteners\x18\x19 \x01(\bR\tlisteners\"\xd6\x06\n" +
+	"\tlisteners\x18\x19 \x01(\bR\tlisteners\x12\x1a\n" +
+	"\bpreviews\x18\x1a \x01(\bR\bpreviews\"\xaf\a\n" +
 	"\x0fAppPatchRequest\x12\x1e\n" +
 	"\x03ref\x18\x01 \x01(\v2\f.wafl.AppRefR\x03ref\x12\x14\n" +
 	"\x05alias\x18\b \x01(\tR\x05alias\x12\x12\n" +
@@ -1161,7 +1195,9 @@ const file_wafl_app_svc_g_proto_rawDesc = "" +
 	"\rsecret_values\x18. \x03(\v2'.wafl.AppPatchRequest.SecretValuesEntryB\x06\xea\x82\x16\x02\x10BR\fsecretValues\x12/\n" +
 	"\x06status\x180 \x01(\v2\x0f.wafl.AppStatusB\x06\xea\x82\x16\x02\x10BR\x06status\x12\x1f\n" +
 	"\vstatus_null\x181 \x01(\bR\n" +
-	"statusNull\x1a?\n" +
+	"statusNull\x122\n" +
+	"\bpreviews\x184 \x01(\v2\x0e.wafl.PreviewsB\x06\xea\x82\x16\x02\x10BR\bpreviews\x12#\n" +
+	"\rpreviews_null\x185 \x01(\bR\fpreviewsNull\x1a?\n" +
 	"\x11SecretValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"U\n" +
@@ -1237,12 +1273,13 @@ var file_wafl_app_svc_g_proto_goTypes = []any{
 	(*Rollout)(nil),          // 21: wafl.Rollout
 	(*AppStatus)(nil),        // 22: wafl.AppStatus
 	(*Listener)(nil),         // 23: wafl.Listener
-	(*TenantSelect)(nil),     // 24: wafl.TenantSelect
-	(*AppSourceSelect)(nil),  // 25: wafl.AppSourceSelect
-	(*patchpb.Patch)(nil),    // 26: patch.Patch
-	(*App)(nil),              // 27: wafl.App
-	(*InstanceRef)(nil),      // 28: wafl.InstanceRef
-	(*Log)(nil),              // 29: wafl.Log
+	(*Previews)(nil),         // 24: wafl.Previews
+	(*TenantSelect)(nil),     // 25: wafl.TenantSelect
+	(*AppSourceSelect)(nil),  // 26: wafl.AppSourceSelect
+	(*patchpb.Patch)(nil),    // 27: patch.Patch
+	(*App)(nil),              // 28: wafl.App
+	(*InstanceRef)(nil),      // 29: wafl.InstanceRef
+	(*Log)(nil),              // 30: wafl.Log
 }
 var file_wafl_app_svc_g_proto_depIdxs = []int32{
 	14, // 0: wafl.AppAddRequest.tenant:type_name -> wafl.TenantRef
@@ -1256,48 +1293,50 @@ var file_wafl_app_svc_g_proto_depIdxs = []int32{
 	12, // 8: wafl.AppAddRequest.secret_values:type_name -> wafl.AppAddRequest.SecretValuesEntry
 	22, // 9: wafl.AppAddRequest.status:type_name -> wafl.AppStatus
 	23, // 10: wafl.AppAddRequest.listeners:type_name -> wafl.Listener
-	2,  // 11: wafl.AppGetRequest.ref:type_name -> wafl.AppRef
-	3,  // 12: wafl.AppGetRequest.select:type_name -> wafl.AppSelect
-	24, // 13: wafl.AppSelect.tenant:type_name -> wafl.TenantSelect
-	25, // 14: wafl.AppSelect.source:type_name -> wafl.AppSourceSelect
-	2,  // 15: wafl.AppPatchRequest.ref:type_name -> wafl.AppRef
-	15, // 16: wafl.AppPatchRequest.manifest:type_name -> wafl.Manifest
-	16, // 17: wafl.AppPatchRequest.scaling:type_name -> wafl.Scaling
-	17, // 18: wafl.AppPatchRequest.state:type_name -> wafl.ScaleState
-	19, // 19: wafl.AppPatchRequest.secrets:type_name -> wafl.Secret
-	20, // 20: wafl.AppPatchRequest.readiness:type_name -> wafl.Probe
-	21, // 21: wafl.AppPatchRequest.rollout:type_name -> wafl.Rollout
-	13, // 22: wafl.AppPatchRequest.secret_values:type_name -> wafl.AppPatchRequest.SecretValuesEntry
-	22, // 23: wafl.AppPatchRequest.status:type_name -> wafl.AppStatus
-	2,  // 24: wafl.AppApplyRequest.ref:type_name -> wafl.AppRef
-	26, // 25: wafl.AppApplyRequest.patch:type_name -> patch.Patch
-	9,  // 26: wafl.AppListRequest.filters:type_name -> wafl.AppFilter
-	27, // 27: wafl.AppListResponse.items:type_name -> wafl.App
-	2,  // 28: wafl.AppFilter.ref:type_name -> wafl.AppRef
-	2,  // 29: wafl.AppWakeRequest.ref:type_name -> wafl.AppRef
-	2,  // 30: wafl.AppTailRequest.ref:type_name -> wafl.AppRef
-	28, // 31: wafl.AppTailRequest.instance:type_name -> wafl.InstanceRef
-	0,  // 32: wafl.AppService.Add:input_type -> wafl.AppAddRequest
-	1,  // 33: wafl.AppService.Get:input_type -> wafl.AppGetRequest
-	4,  // 34: wafl.AppService.Patch:input_type -> wafl.AppPatchRequest
-	5,  // 35: wafl.AppService.Apply:input_type -> wafl.AppApplyRequest
-	2,  // 36: wafl.AppService.Erase:input_type -> wafl.AppRef
-	7,  // 37: wafl.AppService.List:input_type -> wafl.AppListRequest
-	10, // 38: wafl.AppService.Wake:input_type -> wafl.AppWakeRequest
-	11, // 39: wafl.AppService.Tail:input_type -> wafl.AppTailRequest
-	27, // 40: wafl.AppService.Add:output_type -> wafl.App
-	27, // 41: wafl.AppService.Get:output_type -> wafl.App
-	27, // 42: wafl.AppService.Patch:output_type -> wafl.App
-	27, // 43: wafl.AppService.Apply:output_type -> wafl.App
-	6,  // 44: wafl.AppService.Erase:output_type -> wafl.AppEraseResponse
-	8,  // 45: wafl.AppService.List:output_type -> wafl.AppListResponse
-	27, // 46: wafl.AppService.Wake:output_type -> wafl.App
-	29, // 47: wafl.AppService.Tail:output_type -> wafl.Log
-	40, // [40:48] is the sub-list for method output_type
-	32, // [32:40] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	24, // 11: wafl.AppAddRequest.previews:type_name -> wafl.Previews
+	2,  // 12: wafl.AppGetRequest.ref:type_name -> wafl.AppRef
+	3,  // 13: wafl.AppGetRequest.select:type_name -> wafl.AppSelect
+	25, // 14: wafl.AppSelect.tenant:type_name -> wafl.TenantSelect
+	26, // 15: wafl.AppSelect.source:type_name -> wafl.AppSourceSelect
+	2,  // 16: wafl.AppPatchRequest.ref:type_name -> wafl.AppRef
+	15, // 17: wafl.AppPatchRequest.manifest:type_name -> wafl.Manifest
+	16, // 18: wafl.AppPatchRequest.scaling:type_name -> wafl.Scaling
+	17, // 19: wafl.AppPatchRequest.state:type_name -> wafl.ScaleState
+	19, // 20: wafl.AppPatchRequest.secrets:type_name -> wafl.Secret
+	20, // 21: wafl.AppPatchRequest.readiness:type_name -> wafl.Probe
+	21, // 22: wafl.AppPatchRequest.rollout:type_name -> wafl.Rollout
+	13, // 23: wafl.AppPatchRequest.secret_values:type_name -> wafl.AppPatchRequest.SecretValuesEntry
+	22, // 24: wafl.AppPatchRequest.status:type_name -> wafl.AppStatus
+	24, // 25: wafl.AppPatchRequest.previews:type_name -> wafl.Previews
+	2,  // 26: wafl.AppApplyRequest.ref:type_name -> wafl.AppRef
+	27, // 27: wafl.AppApplyRequest.patch:type_name -> patch.Patch
+	9,  // 28: wafl.AppListRequest.filters:type_name -> wafl.AppFilter
+	28, // 29: wafl.AppListResponse.items:type_name -> wafl.App
+	2,  // 30: wafl.AppFilter.ref:type_name -> wafl.AppRef
+	2,  // 31: wafl.AppWakeRequest.ref:type_name -> wafl.AppRef
+	2,  // 32: wafl.AppTailRequest.ref:type_name -> wafl.AppRef
+	29, // 33: wafl.AppTailRequest.instance:type_name -> wafl.InstanceRef
+	0,  // 34: wafl.AppService.Add:input_type -> wafl.AppAddRequest
+	1,  // 35: wafl.AppService.Get:input_type -> wafl.AppGetRequest
+	4,  // 36: wafl.AppService.Patch:input_type -> wafl.AppPatchRequest
+	5,  // 37: wafl.AppService.Apply:input_type -> wafl.AppApplyRequest
+	2,  // 38: wafl.AppService.Erase:input_type -> wafl.AppRef
+	7,  // 39: wafl.AppService.List:input_type -> wafl.AppListRequest
+	10, // 40: wafl.AppService.Wake:input_type -> wafl.AppWakeRequest
+	11, // 41: wafl.AppService.Tail:input_type -> wafl.AppTailRequest
+	28, // 42: wafl.AppService.Add:output_type -> wafl.App
+	28, // 43: wafl.AppService.Get:output_type -> wafl.App
+	28, // 44: wafl.AppService.Patch:output_type -> wafl.App
+	28, // 45: wafl.AppService.Apply:output_type -> wafl.App
+	6,  // 46: wafl.AppService.Erase:output_type -> wafl.AppEraseResponse
+	8,  // 47: wafl.AppService.List:output_type -> wafl.AppListResponse
+	28, // 48: wafl.AppService.Wake:output_type -> wafl.App
+	30, // 49: wafl.AppService.Tail:output_type -> wafl.Log
+	42, // [42:50] is the sub-list for method output_type
+	34, // [34:42] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_wafl_app_svc_g_proto_init() }

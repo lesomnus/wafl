@@ -30,7 +30,8 @@ CREATE TABLE "pd_wafl__App" (
   "f22" TEXT,
   "f23" TEXT NOT NULL,
   "f24" TEXT,
-  "f25" TEXT NOT NULL
+  "f25" TEXT NOT NULL,
+  "f26" TEXT
 );
 CREATE TABLE "pd_wafl__AppSource" (
   "f1" BYTEA NOT NULL PRIMARY KEY,

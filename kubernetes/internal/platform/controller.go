@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -43,6 +44,14 @@ type Controller struct {
 	cache                               *caches
 	ready                               atomic.Bool
 	queue                               workqueue.TypedRateLimitingInterface[string]
+	// Previews: registry readings and the last decision per App. The mutex is
+	// for the readings, which finish outside the reconciliation worker.
+	previewMu     sync.Mutex
+	readings      map[types.UID]*reading
+	previewStates map[types.UID]previewState
+	registry      *registry
+	now           func() time.Time // tests only; nil means time.Now
+	previewInline bool             // tests only: read the registry before returning
 }
 
 // The queue holds App keys ("namespace/name") and this key for the work that
@@ -93,6 +102,14 @@ func (c *Controller) sweep(ctx context.Context) error {
 			delete(c.samples, uid)
 		}
 	}
+	c.previewMu.Lock()
+	for uid := range c.previewStates {
+		if found, _ := c.cache.apps.GetIndexer().ByIndex("uid", string(uid)); len(found) == 0 {
+			delete(c.previewStates, uid)
+			delete(c.readings, uid)
+		}
+	}
+	c.previewMu.Unlock()
 	return errors.Join(c.reap(ctx), c.collectSnapshots(ctx))
 }
 
@@ -109,6 +126,11 @@ func (c *Controller) reconcile(ctx context.Context, key string) (time.Duration, 
 		claimed := e == nil && claimRoutes(spec, domains, ports)
 		if a.GetNamespace()+"/"+a.GetName() != key {
 			continue
+		}
+		// Previews are followed whether or not this App itself is being served.
+		again := time.Duration(0)
+		if e == nil {
+			again = c.previews(ctx, a, spec)
 		}
 		var d *apps.Deployment
 		if e == nil && !claimed {
@@ -132,7 +154,7 @@ func (c *Controller) reconcile(ctx context.Context, key string) (time.Duration, 
 			errs = append(errs, fmt.Errorf("scale: %w", e))
 		}
 		_ = c.status(ctx, a, d, nil)
-		after := time.Duration(0)
+		after := again
 		if spec.Scaling != nil {
 			after = time.Second
 		}
@@ -181,6 +203,34 @@ func (c *Controller) status(ctx context.Context, a *unstructured.Unstructured, d
 		}
 		conditions = append(conditions, map[string]any{"type": v.kind, "status": v.value, "reason": reason, "message": message, "observedGeneration": a.GetGeneration(), "lastTransitionTime": date})
 	}
+	c.previewMu.Lock()
+	previews, known := c.previewStates[a.GetUID()]
+	c.previewMu.Unlock()
+	if !known {
+		// Not decided by this leader yet: the stored table is the record of when
+		// each tag changed and must survive a status write.
+		previews.entries = statusPreviews(a)
+		for _, entry := range oldConditions(a) {
+			if entry["type"] == "Previews" {
+				conditions = append(conditions, entry)
+			}
+		}
+	} else if _, declared, _ := unstructured.NestedMap(a.Object, "spec", "previews"); declared {
+		value, reason, message := "True", "Read", "the registry tags are followed"
+		if previews.message != "" {
+			value, reason, message = "False", "Unavailable", previews.message
+		}
+		date := time.Now().UTC().Format(time.RFC3339)
+		for _, m := range oldConditions(a) {
+			if m["type"] == "Previews" && m["status"] == value && m["reason"] == reason {
+				date, _ = m["lastTransitionTime"].(string)
+			}
+		}
+		conditions = append(conditions, map[string]any{"type": "Previews", "status": value, "reason": reason, "message": message, "observedGeneration": a.GetGeneration(), "lastTransitionTime": date})
+	}
+	if len(previews.entries) > 0 {
+		status["previews"] = previews.entries
+	}
 	status["conditions"] = conditions
 	old, _ := json.Marshal(a.Object["status"])
 	next, _ := json.Marshal(status)
@@ -191,6 +241,16 @@ func (c *Controller) status(ctx context.Context, a *unstructured.Unstructured, d
 	copy.Object["status"] = status
 	_, e := c.Clients.Dynamic.Resource(Apps).Namespace(a.GetNamespace()).UpdateStatus(ctx, copy, meta.UpdateOptions{})
 	return e
+}
+func oldConditions(a *unstructured.Unstructured) []map[string]any {
+	out := []map[string]any{}
+	old, _, _ := unstructured.NestedSlice(a.Object, "status", "conditions")
+	for _, entry := range old {
+		if m, ok := entry.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 func (c *Controller) endpoints(ctx context.Context, a *unstructured.Unstructured, d *apps.Deployment) error {
 	service := &core.Service{ObjectMeta: meta.ObjectMeta{Name: d.Name, Namespace: a.GetNamespace(), Labels: map[string]string{Managed: "true", AppUID: string(a.GetUID())}, OwnerReferences: []meta.OwnerReference{owner(a)}}, Spec: core.ServiceSpec{Ports: []core.ServicePort{{Name: "app", Port: 80, TargetPort: intstr.FromInt(80)}}}}

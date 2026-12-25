@@ -46,6 +46,43 @@ message App {
   // TCP entrypoints on the platform's configured public port pool. Immutable
   // for an App's lifetime; backend socket manifests may change on rollout.
   repeated Listener listeners = 25 [(orm.field) = {type: TYPE_JSON, immutable: true}];
+  // Optional previews of an HTTP App: one short-lived App per registry tag,
+  // served at <alias>--<domain>. The controller creates and removes them.
+  Previews previews = 26 [(orm.field) = {type: TYPE_JSON, nullable: true}];
+}
+
+message Previews {
+  // OCI repository whose tags are read: [http://|https://]host[:port]/name,
+  // https without a scheme. Read anonymously, as the runner reads the bundle.
+  string source = 1;
+  // Tag pattern: a prefix and a final "*". The part "*" matches names the
+  // preview. Omitted is "preview-*".
+  string tags = 2;
+  // Previews kept at once, the most recently changed first; zero is 5, at most 50.
+  uint32 max = 3;
+  // A preview is withdrawn this long after its tag last changed. Zero never expires.
+  uint64 ttl_ms = 4;
+  // Secret references for previews only. The App's own secrets are not inherited:
+  // whoever can push a tag runs code with what a preview is given.
+  repeated Secret secrets = 5;
+}
+
+// One registry tag that matched. Times are Unix milliseconds.
+message Preview {
+  string alias = 1;
+  string tag = 2;
+  // Bundle digest the tag resolved to.
+  string digest = 3;
+  // Alias and domain of the preview App; set while state is "Active".
+  string app = 4;
+  string domain = 5;
+  // "Active", "Expired", "OverLimit", "Conflict", "Invalid" or "Rejected".
+  string state = 6;
+  string message = 7;
+  // When the tag was first seen with this digest.
+  uint64 date_change = 8;
+  // Zero without a ttl.
+  uint64 date_expire = 9;
 }
 
 message Listener {
@@ -59,6 +96,13 @@ message AppStatus {
   bool accepted = 2;
   string reason = 3;
   string message = 4;
+  // Tags the previews declaration matched at the last successful reading.
+  repeated Preview previews = 5;
+  // Why the registry could not be read or the declaration is not served; empty when it is.
+  string previews_message = 6;
+  // Alias of the App this one is a preview of. Such an App is changed only by
+  // its owner's previews declaration and the registry.
+  string preview_of = 7;
 }
 
 message Probe {

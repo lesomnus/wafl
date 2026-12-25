@@ -6,7 +6,7 @@
 
 **[Kubernetes native 시작하기](docs/kubernetes-native.md)**: 운영자는 `wafl-kube bootstrap dev`로 로컬 kind 플랫폼을 만들거나 `wafl-kube bootstrap install`로 기존 클러스터에 설치합니다. 앱 사용자는 controller 주소만 지정해 `wafl app add app.yaml`로 앱을 올립니다. `wafl` 클라이언트는 Kubernetes API와 kubeconfig를 사용하지 않습니다. 준비 상태를 확인한 rolling update, Secret 교체, 첫 요청으로 0개에서 기동하기와 부하에 따른 증감을 지원합니다. 플랫폼 상태는 Kubernetes에 저장합니다.
 
-이미지는 `ghcr.io/lesomnus/wafl:latest` 하나이며 runner·controller·Pingora proxy를 포함합니다. [프록시](docs/proxy.md) [자동 증감](docs/autoscaling.md) · [Secret](docs/secrets.md) · [Controller 구조](docs/controller.md) · [컨테이너](docs/container.md)
+이미지는 `ghcr.io/lesomnus/wafl:latest` 하나이며 runner·controller·Pingora proxy를 포함합니다. [프록시](docs/proxy.md) [자동 증감](docs/autoscaling.md) · [미리보기](docs/previews.md) · [Secret](docs/secrets.md) · [Controller 구조](docs/controller.md) · [컨테이너](docs/container.md)
 
 단독 runner와 Instance CLI는 Kubernetes 없이 사용할 수 있습니다. `Instance`는 Manifest를 가진 Payday entity이고, paydirt로 생성한 `InstanceService.Add(InstanceAddRequest)`로 만듭니다. Wasmtime으로 WASIp2 소켓 서버를 실행합니다.
 
