@@ -67,6 +67,8 @@
         f24 -> Nullable<Text>,
         /// wafl.App.listeners
         f25 -> Text,
+        /// wafl.App.previews
+        f26 -> Nullable<Text>,
     }
 }
 ::diesel::table! {

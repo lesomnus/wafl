@@ -116,6 +116,12 @@ pub struct AppAddRequest {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub listeners: ::buffa::alloc::vec::Vec<Listener>,
+    /// Field 26: `previews`
+    #[serde(
+        rename = "previews",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub previews: ::buffa::MessageField<Previews>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -140,6 +146,7 @@ impl ::core::fmt::Debug for AppAddRequest {
             .field("secret_values", &self.secret_values)
             .field("status", &self.status)
             .field("listeners", &self.listeners)
+            .field("previews", &self.previews)
             .finish()
     }
 }
@@ -291,6 +298,14 @@ impl ::buffa::Message for AppAddRequest {
                 += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if self.previews.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.previews.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -363,6 +378,10 @@ impl ::buffa::Message for AppAddRequest {
         for v in &self.listeners {
             ::buffa::types::put_len_delimited_header(25u32, __cache.consume_next(), buf);
             v.write_to(__cache, buf);
+        }
+        if self.previews.is_set() {
+            ::buffa::types::put_len_delimited_header(26u32, __cache.consume_next(), buf);
+            self.previews.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -542,6 +561,17 @@ impl ::buffa::Message for AppAddRequest {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.listeners.push(elem);
             }
+            26u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.previews.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -567,6 +597,7 @@ impl ::buffa::Message for AppAddRequest {
         self.secret_values.clear();
         self.status = ::buffa::MessageField::none();
         self.listeners.clear();
+        self.previews = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -1120,6 +1151,12 @@ pub struct AppSelect {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub listeners: ::core::option::Option<bool>,
+    /// Field 26: `previews`
+    #[serde(
+        rename = "previews",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub previews: ::core::option::Option<bool>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1144,6 +1181,7 @@ impl ::core::fmt::Debug for AppSelect {
             .field("secret_values", &self.secret_values)
             .field("status", &self.status)
             .field("listeners", &self.listeners)
+            .field("previews", &self.previews)
             .finish()
     }
 }
@@ -1260,6 +1298,13 @@ impl AppSelect {
         self.listeners = Some(value);
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::previews`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_previews(mut self, value: bool) -> Self {
+        self.previews = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(AppSelect);
 impl ::buffa::MessageName for AppSelect {
@@ -1340,6 +1385,9 @@ impl ::buffa::Message for AppSelect {
         if self.listeners.is_some() {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if self.previews.is_some() {
+            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -1402,6 +1450,9 @@ impl ::buffa::Message for AppSelect {
         }
         if let Some(v) = self.listeners {
             ::buffa::types::put_bool_field(25u32, v, buf);
+        }
+        if let Some(v) = self.previews {
+            ::buffa::types::put_bool_field(26u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1573,6 +1624,15 @@ impl ::buffa::Message for AppSelect {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            26u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.previews = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -1598,6 +1658,7 @@ impl ::buffa::Message for AppSelect {
         self.secret_values = ::core::option::Option::None;
         self.status = ::core::option::Option::None;
         self.listeners = ::core::option::Option::None;
+        self.previews = ::core::option::Option::None;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -1786,6 +1847,24 @@ pub struct AppPatchRequest {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub status_null: ::core::option::Option<bool>,
+    /// Field 52: `previews`
+    #[serde(
+        rename = "previews",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub previews: ::buffa::MessageField<Previews>,
+    /// Clear previews instead of writing it.
+    /// It takes a field of its own because an unset value already means
+    /// "leave it alone", so no value could have meant NULL. It wins
+    /// outright: setting both this and previews clears.
+    ///
+    /// Field 53: `previews_null`
+    #[serde(
+        rename = "previewsNull",
+        alias = "previews_null",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub previews_null: ::core::option::Option<bool>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1812,6 +1891,8 @@ impl ::core::fmt::Debug for AppPatchRequest {
             .field("secret_values", &self.secret_values)
             .field("status", &self.status)
             .field("status_null", &self.status_null)
+            .field("previews", &self.previews)
+            .field("previews_null", &self.previews_null)
             .finish()
     }
 }
@@ -1897,6 +1978,13 @@ impl AppPatchRequest {
     ///Sets [`Self::status_null`] to `Some(value)`, consuming and returning `self`.
     pub fn with_status_null(mut self, value: bool) -> Self {
         self.status_null = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::previews_null`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_previews_null(mut self, value: bool) -> Self {
+        self.previews_null = Some(value);
         self
     }
 }
@@ -2018,6 +2106,17 @@ impl ::buffa::Message for AppPatchRequest {
         if self.status_null.is_some() {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if self.previews.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.previews.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.previews_null.is_some() {
+            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -2094,6 +2193,13 @@ impl ::buffa::Message for AppPatchRequest {
         }
         if let Some(v) = self.status_null {
             ::buffa::types::put_bool_field(49u32, v, buf);
+        }
+        if self.previews.is_set() {
+            ::buffa::types::put_len_delimited_header(52u32, __cache.consume_next(), buf);
+            self.previews.write_to(__cache, buf);
+        }
+        if let Some(v) = self.previews_null {
+            ::buffa::types::put_bool_field(53u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2297,6 +2403,26 @@ impl ::buffa::Message for AppPatchRequest {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            52u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.previews.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            53u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.previews_null = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2324,6 +2450,8 @@ impl ::buffa::Message for AppPatchRequest {
         self.secret_values.clear();
         self.status = ::buffa::MessageField::none();
         self.status_null = ::core::option::Option::None;
+        self.previews = ::buffa::MessageField::none();
+        self.previews_null = ::core::option::Option::None;
         self.__buffa_unknown_fields.clear();
     }
 }

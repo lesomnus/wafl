@@ -74,7 +74,7 @@ func definition() object {
 	fields := object{}
 	for _, f := range messages[".wafl.App"].GetField() {
 		switch f.GetName() {
-		case "name", "domain", "manifest", "replicas", "scaling", "secrets", "readiness", "rollout", "listeners":
+		case "name", "domain", "manifest", "replicas", "scaling", "secrets", "readiness", "rollout", "listeners", "previews":
 			fields[f.GetJsonName()] = field(f)
 		}
 	}
@@ -144,12 +144,28 @@ func definition() object {
 	binding := at(m, "bindings")["items"].(object)
 	binding["required"] = []string{"port", "target"}
 	at(binding, "port")["minimum"], at(binding, "port")["maximum"] = 1, 65535
+	previews := at(spec, "previews")
+	previews["required"] = []string{"source"}
+	at(previews, "source")["minLength"], at(previews, "source")["maxLength"] = 1, 512
+	at(previews, "source")["pattern"] = `^(https?://)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+$`
+	at(previews, "tags")["maxLength"] = 128
+	at(previews, "tags")["pattern"] = `^[A-Za-z0-9_][A-Za-z0-9._-]*\*$|^\*$`
+	at(previews, "max")["maximum"] = 50
+	at(previews, "ttlMs")["maximum"] = 31536000000
+	shared := at(previews, "secrets")
+	shared["maxItems"] = 64
+	shared["x-kubernetes-list-type"] = "map"
+	shared["x-kubernetes-list-map-keys"] = []string{"env"}
+	shared["items"] = secret
+	spec["x-kubernetes-validations"] = append(spec["x-kubernetes-validations"].([]any), object{"rule": "!has(self.previews) || has(self.domain)", "message": "previews need an HTTP domain"})
 	condition := object{"type": "object", "required": []string{"type", "status", "reason", "message", "lastTransitionTime", "observedGeneration"}, "properties": object{
 		"type": object{"type": "string"}, "status": object{"type": "string", "enum": []string{"True", "False", "Unknown"}},
 		"reason": object{"type": "string"}, "message": object{"type": "string"},
 		"lastTransitionTime": object{"type": "string", "format": "date-time"},
 		"observedGeneration": object{"type": "integer", "format": "int64", "minimum": 0},
 	}}
+	preview := message(messages[".wafl.Preview"])
+	preview["required"] = []string{"tag"}
 	status := object{"type": "object", "properties": object{
 		"deployment": object{"type": "string"}, "service": object{"type": "string"},
 		"observedGeneration": object{"type": "integer", "format": "int64", "minimum": 0},
@@ -157,6 +173,9 @@ func definition() object {
 		"desired":            object{"type": "integer", "format": "int64", "minimum": 0},
 		"ready":              object{"type": "integer", "format": "int64", "minimum": 0},
 		"conditions":         object{"type": "array", "items": condition, "x-kubernetes-list-type": "map", "x-kubernetes-list-map-keys": []string{"type"}},
+		// What the controller last read from the registry; it also remembers when
+		// each tag changed, which the registry does not say.
+		"previews": object{"type": "array", "maxItems": 256, "x-kubernetes-list-type": "map", "x-kubernetes-list-map-keys": []string{"tag"}, "items": preview},
 	}}
 	return object{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": object{"name": "apps.wafl.opt.td"}, "spec": object{
 		"group": "wafl.opt.td", "scope": "Namespaced", "names": object{"kind": "App", "plural": "apps", "singular": "app", "shortNames": []string{"wapp"}},

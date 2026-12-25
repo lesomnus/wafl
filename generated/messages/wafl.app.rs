@@ -141,6 +141,15 @@ pub struct App {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub listeners: ::buffa::alloc::vec::Vec<Listener>,
+    /// Optional previews of an HTTP App: one short-lived App per registry tag,
+    /// served at \<alias\>--\<domain\>. The controller creates and removes them.
+    ///
+    /// Field 26: `previews`
+    #[serde(
+        rename = "previews",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub previews: ::buffa::MessageField<Previews>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -165,6 +174,7 @@ impl ::core::fmt::Debug for App {
             .field("secret_values", &self.secret_values)
             .field("status", &self.status)
             .field("listeners", &self.listeners)
+            .field("previews", &self.previews)
             .finish()
     }
 }
@@ -297,6 +307,14 @@ impl ::buffa::Message for App {
                 += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if self.previews.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.previews.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -369,6 +387,10 @@ impl ::buffa::Message for App {
         for v in &self.listeners {
             ::buffa::types::put_len_delimited_header(25u32, __cache.consume_next(), buf);
             v.write_to(__cache, buf);
+        }
+        if self.previews.is_set() {
+            ::buffa::types::put_len_delimited_header(26u32, __cache.consume_next(), buf);
+            self.previews.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -542,6 +564,17 @@ impl ::buffa::Message for App {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.listeners.push(elem);
             }
+            26u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.previews.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -567,6 +600,7 @@ impl ::buffa::Message for App {
         self.secret_values.clear();
         self.status = ::buffa::MessageField::none();
         self.listeners.clear();
+        self.previews = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -597,6 +631,553 @@ pub const __APP_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_r
     type_url: "type.googleapis.com/wafl.App",
     to_json: ::buffa::type_registry::any_to_json::<App>,
     from_json: ::buffa::type_registry::any_from_json::<App>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct Previews {
+    /// OCI repository whose tags are read: \[<http://|https://]host[:port]/name,>
+    /// https without a scheme. Read anonymously, as the runner reads the bundle.
+    ///
+    /// Field 1: `source`
+    #[serde(
+        rename = "source",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub source: ::buffa::alloc::string::String,
+    /// Tag pattern: a prefix and a final "*". The part "*" matches names the
+    /// preview. Omitted is "preview-*".
+    ///
+    /// Field 2: `tags`
+    #[serde(
+        rename = "tags",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub tags: ::buffa::alloc::string::String,
+    /// Previews kept at once, the most recently changed first; zero is 5, at most 50.
+    ///
+    /// Field 3: `max`
+    #[serde(
+        rename = "max",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub max: u32,
+    /// A preview is withdrawn this long after its tag last changed. Zero never expires.
+    ///
+    /// Field 4: `ttl_ms`
+    #[serde(
+        rename = "ttlMs",
+        alias = "ttl_ms",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub ttl_ms: u64,
+    /// Secret references for previews only. The App's own secrets are not inherited:
+    /// whoever can push a tag runs code with what a preview is given.
+    ///
+    /// Field 5: `secrets`
+    #[serde(
+        rename = "secrets",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub secrets: ::buffa::alloc::vec::Vec<Secret>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for Previews {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("Previews")
+            .field("source", &self.source)
+            .field("tags", &self.tags)
+            .field("max", &self.max)
+            .field("ttl_ms", &self.ttl_ms)
+            .field("secrets", &self.secrets)
+            .finish()
+    }
+}
+impl Previews {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/wafl.Previews";
+}
+::buffa::impl_default_instance!(Previews);
+impl ::buffa::MessageName for Previews {
+    const PACKAGE: &'static str = "wafl";
+    const NAME: &'static str = "Previews";
+    const FULL_NAME: &'static str = "wafl.Previews";
+    const TYPE_URL: &'static str = "type.googleapis.com/wafl.Previews";
+}
+impl ::buffa::Message for Previews {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// The result is a `u32`; the protobuf specification requires all
+    /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+    /// compliant message will never overflow this type.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if !self.source.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.source) as u32;
+        }
+        if !self.tags.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.tags) as u32;
+        }
+        if self.max != 0u32 {
+            size += 1u32 + ::buffa::types::uint32_encoded_len(self.max) as u32;
+        }
+        if self.ttl_ms != 0u64 {
+            size += 1u32 + ::buffa::types::uint64_encoded_len(self.ttl_ms) as u32;
+        }
+        for v in &self.secrets {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.source.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.source, buf);
+        }
+        if !self.tags.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.tags, buf);
+        }
+        if self.max != 0u32 {
+            ::buffa::types::put_uint32_field(3u32, self.max, buf);
+        }
+        if self.ttl_ms != 0u64 {
+            ::buffa::types::put_uint64_field(4u32, self.ttl_ms, buf);
+        }
+        for v in &self.secrets {
+            ::buffa::types::put_len_delimited_header(5u32, __cache.consume_next(), buf);
+            v.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.source, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.tags, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.max = ::buffa::types::decode_uint32(buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.ttl_ms = ::buffa::types::decode_uint64(buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.secrets.push(elem);
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.source.clear();
+        self.tags.clear();
+        self.max = 0u32;
+        self.ttl_ms = 0u64;
+        self.secrets.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for Previews {
+    const PROTO_FQN: &'static str = "wafl.Previews";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for Previews {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __PREVIEWS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/wafl.Previews",
+    to_json: ::buffa::type_registry::any_to_json::<Previews>,
+    from_json: ::buffa::type_registry::any_from_json::<Previews>,
+    is_wkt: false,
+};
+/// One registry tag that matched. Times are Unix milliseconds.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct Preview {
+    /// Field 1: `alias`
+    #[serde(
+        rename = "alias",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub alias: ::buffa::alloc::string::String,
+    /// Field 2: `tag`
+    #[serde(
+        rename = "tag",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub tag: ::buffa::alloc::string::String,
+    /// Bundle digest the tag resolved to.
+    ///
+    /// Field 3: `digest`
+    #[serde(
+        rename = "digest",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub digest: ::buffa::alloc::string::String,
+    /// Alias and domain of the preview App; set while state is "Active".
+    ///
+    /// Field 4: `app`
+    #[serde(
+        rename = "app",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub app: ::buffa::alloc::string::String,
+    /// Field 5: `domain`
+    #[serde(
+        rename = "domain",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub domain: ::buffa::alloc::string::String,
+    /// "Active", "Expired", "OverLimit", "Conflict", "Invalid" or "Rejected".
+    ///
+    /// Field 6: `state`
+    #[serde(
+        rename = "state",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub state: ::buffa::alloc::string::String,
+    /// Field 7: `message`
+    #[serde(
+        rename = "message",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub message: ::buffa::alloc::string::String,
+    /// When the tag was first seen with this digest.
+    ///
+    /// Field 8: `date_change`
+    #[serde(
+        rename = "dateChange",
+        alias = "date_change",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub date_change: u64,
+    /// Zero without a ttl.
+    ///
+    /// Field 9: `date_expire`
+    #[serde(
+        rename = "dateExpire",
+        alias = "date_expire",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub date_expire: u64,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for Preview {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("Preview")
+            .field("alias", &self.alias)
+            .field("tag", &self.tag)
+            .field("digest", &self.digest)
+            .field("app", &self.app)
+            .field("domain", &self.domain)
+            .field("state", &self.state)
+            .field("message", &self.message)
+            .field("date_change", &self.date_change)
+            .field("date_expire", &self.date_expire)
+            .finish()
+    }
+}
+impl Preview {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/wafl.Preview";
+}
+::buffa::impl_default_instance!(Preview);
+impl ::buffa::MessageName for Preview {
+    const PACKAGE: &'static str = "wafl";
+    const NAME: &'static str = "Preview";
+    const FULL_NAME: &'static str = "wafl.Preview";
+    const TYPE_URL: &'static str = "type.googleapis.com/wafl.Preview";
+}
+impl ::buffa::Message for Preview {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// The result is a `u32`; the protobuf specification requires all
+    /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
+    /// compliant message will never overflow this type.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u32;
+        if !self.alias.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.alias) as u32;
+        }
+        if !self.tag.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.tag) as u32;
+        }
+        if !self.digest.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.digest) as u32;
+        }
+        if !self.app.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.app) as u32;
+        }
+        if !self.domain.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.domain) as u32;
+        }
+        if !self.state.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.state) as u32;
+        }
+        if !self.message.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.message) as u32;
+        }
+        if self.date_change != 0u64 {
+            size += 1u32 + ::buffa::types::uint64_encoded_len(self.date_change) as u32;
+        }
+        if self.date_expire != 0u64 {
+            size += 1u32 + ::buffa::types::uint64_encoded_len(self.date_expire) as u32;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u32;
+        size
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::bytes::BufMut,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.alias.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.alias, buf);
+        }
+        if !self.tag.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.tag, buf);
+        }
+        if !self.digest.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.digest, buf);
+        }
+        if !self.app.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.app, buf);
+        }
+        if !self.domain.is_empty() {
+            ::buffa::types::put_string_field(5u32, &self.domain, buf);
+        }
+        if !self.state.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.state, buf);
+        }
+        if !self.message.is_empty() {
+            ::buffa::types::put_string_field(7u32, &self.message, buf);
+        }
+        if self.date_change != 0u64 {
+            ::buffa::types::put_uint64_field(8u32, self.date_change, buf);
+        }
+        if self.date_expire != 0u64 {
+            ::buffa::types::put_uint64_field(9u32, self.date_expire, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.alias, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.tag, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.digest, buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.app, buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.domain, buf)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.state, buf)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.message, buf)?;
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.date_change = ::buffa::types::decode_uint64(buf)?;
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.date_expire = ::buffa::types::decode_uint64(buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.alias.clear();
+        self.tag.clear();
+        self.digest.clear();
+        self.app.clear();
+        self.domain.clear();
+        self.state.clear();
+        self.message.clear();
+        self.date_change = 0u64;
+        self.date_expire = 0u64;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for Preview {
+    const PROTO_FQN: &'static str = "wafl.Preview";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for Preview {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __PREVIEW_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/wafl.Preview",
+    to_json: ::buffa::type_registry::any_to_json::<Preview>,
+    from_json: ::buffa::type_registry::any_from_json::<Preview>,
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]
@@ -779,6 +1360,36 @@ pub struct AppStatus {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub message: ::buffa::alloc::string::String,
+    /// Tags the previews declaration matched at the last successful reading.
+    ///
+    /// Field 5: `previews`
+    #[serde(
+        rename = "previews",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub previews: ::buffa::alloc::vec::Vec<Preview>,
+    /// Why the registry could not be read or the declaration is not served; empty when it is.
+    ///
+    /// Field 6: `previews_message`
+    #[serde(
+        rename = "previewsMessage",
+        alias = "previews_message",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub previews_message: ::buffa::alloc::string::String,
+    /// Alias of the App this one is a preview of. Such an App is changed only by
+    /// its owner's previews declaration and the registry.
+    ///
+    /// Field 7: `preview_of`
+    #[serde(
+        rename = "previewOf",
+        alias = "preview_of",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub preview_of: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -790,6 +1401,9 @@ impl ::core::fmt::Debug for AppStatus {
             .field("accepted", &self.accepted)
             .field("reason", &self.reason)
             .field("message", &self.message)
+            .field("previews", &self.previews)
+            .field("previews_message", &self.previews_message)
+            .field("preview_of", &self.preview_of)
             .finish()
     }
 }
@@ -814,7 +1428,7 @@ impl ::buffa::Message for AppStatus {
     /// messages to fit within 2 GiB (2,147,483,647 bytes), so a
     /// compliant message will never overflow this type.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u32;
@@ -830,12 +1444,28 @@ impl ::buffa::Message for AppStatus {
         if !self.message.is_empty() {
             size += 1u32 + ::buffa::types::string_encoded_len(&self.message) as u32;
         }
+        for v in &self.previews {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if !self.previews_message.is_empty() {
+            size
+                += 1u32
+                    + ::buffa::types::string_encoded_len(&self.previews_message) as u32;
+        }
+        if !self.preview_of.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.preview_of) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::bytes::BufMut,
     ) {
         #[allow(unused_imports)]
@@ -851,6 +1481,16 @@ impl ::buffa::Message for AppStatus {
         }
         if !self.message.is_empty() {
             ::buffa::types::put_string_field(4u32, &self.message, buf);
+        }
+        for v in &self.previews {
+            ::buffa::types::put_len_delimited_header(5u32, __cache.consume_next(), buf);
+            v.write_to(__cache, buf);
+        }
+        if !self.previews_message.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.previews_message, buf);
+        }
+        if !self.preview_of.is_empty() {
+            ::buffa::types::put_string_field(7u32, &self.preview_of, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -893,6 +1533,29 @@ impl ::buffa::Message for AppStatus {
                 )?;
                 ::buffa::types::merge_string(&mut self.message, buf)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.previews.push(elem);
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.previews_message, buf)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.preview_of, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -905,6 +1568,9 @@ impl ::buffa::Message for AppStatus {
         self.accepted = false;
         self.reason.clear();
         self.message.clear();
+        self.previews.clear();
+        self.previews_message.clear();
+        self.preview_of.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

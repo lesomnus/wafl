@@ -50,6 +50,10 @@ pub struct AppAddRequestView<'a> {
         'a,
         super::super::__buffa::view::ListenerView<'a>,
     >,
+    /// Field 26: `previews`
+    pub previews: ::buffa::MessageFieldView<
+        super::super::__buffa::view::PreviewsView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for AppAddRequestView<'a> {
@@ -289,6 +293,27 @@ impl<'a> ::buffa::MessageView<'a> for AppAddRequestView<'a> {
                     }
                 }
             }
+            26u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.previews.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.previews = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::PreviewsView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             20u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -463,6 +488,14 @@ impl<'a> ::buffa::MessageView<'a> for AppAddRequestView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            previews: match self.previews.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::Previews,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -580,6 +613,14 @@ impl<'a> ::buffa::ViewEncode<'a> for AppAddRequestView<'a> {
                 += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if self.previews.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.previews.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -670,6 +711,10 @@ impl<'a> ::buffa::ViewEncode<'a> for AppAddRequestView<'a> {
         for v in &self.listeners {
             ::buffa::types::put_len_delimited_header(25u32, __cache.consume_next(), buf);
             v.write_to(__cache, buf);
+        }
+        if self.previews.is_set() {
+            ::buffa::types::put_len_delimited_header(26u32, __cache.consume_next(), buf);
+            self.previews.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -781,6 +826,11 @@ impl<'__a> ::serde::Serialize for AppAddRequestView<'__a> {
         }
         if !self.listeners.is_empty() {
             __map.serialize_entry("listeners", &*self.listeners)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.previews.as_option() {
+                __map.serialize_entry("previews", __v)?;
+            }
         }
         __map.end()
     }
@@ -975,6 +1025,13 @@ impl AppAddRequestOwnedView {
         &self,
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::ListenerView<'_>> {
         &self.0.reborrow().listeners
+    }
+    /// Field 26: `previews`
+    #[must_use]
+    pub fn previews(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::PreviewsView<'_>> {
+        &self.0.reborrow().previews
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<AppAddRequestView<'static>>>
@@ -1681,6 +1738,8 @@ pub struct AppSelectView<'a> {
     pub status: ::core::option::Option<bool>,
     /// Field 25: `listeners`
     pub listeners: ::core::option::Option<bool>,
+    /// Field 26: `previews`
+    pub previews: ::core::option::Option<bool>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for AppSelectView<'a> {
@@ -1857,6 +1916,13 @@ impl<'a> ::buffa::MessageView<'a> for AppSelectView<'a> {
                 )?;
                 view.listeners = Some(::buffa::types::decode_bool(&mut cur)?);
             }
+            26u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.previews = Some(::buffa::types::decode_bool(&mut cur)?);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -1910,6 +1976,7 @@ impl<'a> ::buffa::MessageView<'a> for AppSelectView<'a> {
             secret_values: self.secret_values,
             status: self.status,
             listeners: self.listeners,
+            previews: self.previews,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -1982,6 +2049,9 @@ impl<'a> ::buffa::ViewEncode<'a> for AppSelectView<'a> {
         if self.listeners.is_some() {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if self.previews.is_some() {
+            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -2045,6 +2115,9 @@ impl<'a> ::buffa::ViewEncode<'a> for AppSelectView<'a> {
         }
         if let Some(v) = self.listeners {
             ::buffa::types::put_bool_field(25u32, v, buf);
+        }
+        if let Some(v) = self.previews {
+            ::buffa::types::put_bool_field(26u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2121,6 +2194,9 @@ impl<'__a> ::serde::Serialize for AppSelectView<'__a> {
         }
         if let ::core::option::Option::Some(__v) = self.listeners {
             __map.serialize_entry("listeners", &__v)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.previews {
+            __map.serialize_entry("previews", &__v)?;
         }
         __map.end()
     }
@@ -2302,6 +2378,11 @@ impl AppSelectOwnedView {
     pub fn listeners(&self) -> ::core::option::Option<bool> {
         self.0.reborrow().listeners
     }
+    /// Field 26: `previews`
+    #[must_use]
+    pub fn previews(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().previews
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<AppSelectView<'static>>>
 for AppSelectOwnedView {
@@ -2409,6 +2490,17 @@ pub struct AppPatchRequestView<'a> {
     ///
     /// Field 49: `status_null`
     pub status_null: ::core::option::Option<bool>,
+    /// Field 52: `previews`
+    pub previews: ::buffa::MessageFieldView<
+        super::super::__buffa::view::PreviewsView<'a>,
+    >,
+    /// Clear previews instead of writing it.
+    /// It takes a field of its own because an unset value already means
+    /// "leave it alone", so no value could have meant NULL. It wins
+    /// outright: setting both this and previews clears.
+    ///
+    /// Field 53: `previews_null`
+    pub previews_null: ::core::option::Option<bool>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for AppPatchRequestView<'a> {
@@ -2655,6 +2747,34 @@ impl<'a> ::buffa::MessageView<'a> for AppPatchRequestView<'a> {
                 )?;
                 view.status_null = Some(::buffa::types::decode_bool(&mut cur)?);
             }
+            52u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.previews.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.previews = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::PreviewsView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            53u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.previews_null = Some(::buffa::types::decode_bool(&mut cur)?);
+            }
             40u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -2805,6 +2925,15 @@ impl<'a> ::buffa::MessageView<'a> for AppPatchRequestView<'a> {
                 None => ::buffa::MessageField::none(),
             },
             status_null: self.status_null,
+            previews: match self.previews.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::Previews,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            previews_null: self.previews_null,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -2918,6 +3047,17 @@ impl<'a> ::buffa::ViewEncode<'a> for AppPatchRequestView<'a> {
         if self.status_null.is_some() {
             size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
         }
+        if self.previews.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.previews.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
+                    + inner_size;
+        }
+        if self.previews_null.is_some() {
+            size += 2u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -3012,6 +3152,13 @@ impl<'a> ::buffa::ViewEncode<'a> for AppPatchRequestView<'a> {
         }
         if let Some(v) = self.status_null {
             ::buffa::types::put_bool_field(49u32, v, buf);
+        }
+        if self.previews.is_set() {
+            ::buffa::types::put_len_delimited_header(52u32, __cache.consume_next(), buf);
+            self.previews.write_to(__cache, buf);
+        }
+        if let Some(v) = self.previews_null {
+            ::buffa::types::put_bool_field(53u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3119,6 +3266,14 @@ impl<'__a> ::serde::Serialize for AppPatchRequestView<'__a> {
         }
         if let ::core::option::Option::Some(__v) = self.status_null {
             __map.serialize_entry("statusNull", &__v)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.previews.as_option() {
+                __map.serialize_entry("previews", __v)?;
+            }
+        }
+        if let ::core::option::Option::Some(__v) = self.previews_null {
+            __map.serialize_entry("previewsNull", &__v)?;
         }
         __map.end()
     }
@@ -3351,6 +3506,23 @@ impl AppPatchRequestOwnedView {
     #[must_use]
     pub fn status_null(&self) -> ::core::option::Option<bool> {
         self.0.reborrow().status_null
+    }
+    /// Field 52: `previews`
+    #[must_use]
+    pub fn previews(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::PreviewsView<'_>> {
+        &self.0.reborrow().previews
+    }
+    /// Clear previews instead of writing it.
+    /// It takes a field of its own because an unset value already means
+    /// "leave it alone", so no value could have meant NULL. It wins
+    /// outright: setting both this and previews clears.
+    ///
+    /// Field 53: `previews_null`
+    #[must_use]
+    pub fn previews_null(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().previews_null
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<AppPatchRequestView<'static>>>

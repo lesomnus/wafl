@@ -9,6 +9,7 @@ wafl app get @hello
 wafl app list
 wafl app patch @hello --file patch.yaml
 wafl app logs -f @hello
+wafl app logs -f @hello --preview pr-12   # 태그의 미리보기: docs/previews.md
 wafl app erase @hello
 wafl runner list
 wafl instance list

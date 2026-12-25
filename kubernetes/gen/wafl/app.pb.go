@@ -42,6 +42,7 @@ type App struct {
 	SecretValues  map[string]string      `protobuf:"bytes,23,rep,name=secret_values,json=secretValues" json:"secret_values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Status        *AppStatus             `protobuf:"bytes,24,opt,name=status" json:"status,omitempty"`
 	Listeners     []*Listener            `protobuf:"bytes,25,rep,name=listeners" json:"listeners,omitempty"`
+	Previews      *Previews              `protobuf:"bytes,26,opt,name=previews" json:"previews,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -195,6 +196,197 @@ func (x *App) GetListeners() []*Listener {
 	return nil
 }
 
+func (x *App) GetPreviews() *Previews {
+	if x != nil {
+		return x.Previews
+	}
+	return nil
+}
+
+type Previews struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Source        string                 `protobuf:"bytes,1,opt,name=source" json:"source,omitempty"`
+	Tags          string                 `protobuf:"bytes,2,opt,name=tags" json:"tags,omitempty"`
+	Max           uint32                 `protobuf:"varint,3,opt,name=max" json:"max,omitempty"`
+	TtlMs         uint64                 `protobuf:"varint,4,opt,name=ttl_ms,json=ttlMs" json:"ttl_ms,omitempty"`
+	Secrets       []*Secret              `protobuf:"bytes,5,rep,name=secrets" json:"secrets,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Previews) Reset() {
+	*x = Previews{}
+	mi := &file_wafl_app_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Previews) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Previews) ProtoMessage() {}
+
+func (x *Previews) ProtoReflect() protoreflect.Message {
+	mi := &file_wafl_app_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Previews.ProtoReflect.Descriptor instead.
+func (*Previews) Descriptor() ([]byte, []int) {
+	return file_wafl_app_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Previews) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *Previews) GetTags() string {
+	if x != nil {
+		return x.Tags
+	}
+	return ""
+}
+
+func (x *Previews) GetMax() uint32 {
+	if x != nil {
+		return x.Max
+	}
+	return 0
+}
+
+func (x *Previews) GetTtlMs() uint64 {
+	if x != nil {
+		return x.TtlMs
+	}
+	return 0
+}
+
+func (x *Previews) GetSecrets() []*Secret {
+	if x != nil {
+		return x.Secrets
+	}
+	return nil
+}
+
+type Preview struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Alias         string                 `protobuf:"bytes,1,opt,name=alias" json:"alias,omitempty"`
+	Tag           string                 `protobuf:"bytes,2,opt,name=tag" json:"tag,omitempty"`
+	Digest        string                 `protobuf:"bytes,3,opt,name=digest" json:"digest,omitempty"`
+	App           string                 `protobuf:"bytes,4,opt,name=app" json:"app,omitempty"`
+	Domain        string                 `protobuf:"bytes,5,opt,name=domain" json:"domain,omitempty"`
+	State         string                 `protobuf:"bytes,6,opt,name=state" json:"state,omitempty"`
+	Message       string                 `protobuf:"bytes,7,opt,name=message" json:"message,omitempty"`
+	DateChange    uint64                 `protobuf:"varint,8,opt,name=date_change,json=dateChange" json:"date_change,omitempty"`
+	DateExpire    uint64                 `protobuf:"varint,9,opt,name=date_expire,json=dateExpire" json:"date_expire,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Preview) Reset() {
+	*x = Preview{}
+	mi := &file_wafl_app_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Preview) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Preview) ProtoMessage() {}
+
+func (x *Preview) ProtoReflect() protoreflect.Message {
+	mi := &file_wafl_app_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Preview.ProtoReflect.Descriptor instead.
+func (*Preview) Descriptor() ([]byte, []int) {
+	return file_wafl_app_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Preview) GetAlias() string {
+	if x != nil {
+		return x.Alias
+	}
+	return ""
+}
+
+func (x *Preview) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+func (x *Preview) GetDigest() string {
+	if x != nil {
+		return x.Digest
+	}
+	return ""
+}
+
+func (x *Preview) GetApp() string {
+	if x != nil {
+		return x.App
+	}
+	return ""
+}
+
+func (x *Preview) GetDomain() string {
+	if x != nil {
+		return x.Domain
+	}
+	return ""
+}
+
+func (x *Preview) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *Preview) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *Preview) GetDateChange() uint64 {
+	if x != nil {
+		return x.DateChange
+	}
+	return 0
+}
+
+func (x *Preview) GetDateExpire() uint64 {
+	if x != nil {
+		return x.DateExpire
+	}
+	return 0
+}
+
 type Listener struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Socket        string                 `protobuf:"bytes,1,opt,name=socket" json:"socket,omitempty"`
@@ -205,7 +397,7 @@ type Listener struct {
 
 func (x *Listener) Reset() {
 	*x = Listener{}
-	mi := &file_wafl_app_proto_msgTypes[1]
+	mi := &file_wafl_app_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -217,7 +409,7 @@ func (x *Listener) String() string {
 func (*Listener) ProtoMessage() {}
 
 func (x *Listener) ProtoReflect() protoreflect.Message {
-	mi := &file_wafl_app_proto_msgTypes[1]
+	mi := &file_wafl_app_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -230,7 +422,7 @@ func (x *Listener) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Listener.ProtoReflect.Descriptor instead.
 func (*Listener) Descriptor() ([]byte, []int) {
-	return file_wafl_app_proto_rawDescGZIP(), []int{1}
+	return file_wafl_app_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Listener) GetSocket() string {
@@ -248,18 +440,21 @@ func (x *Listener) GetPort() uint32 {
 }
 
 type AppStatus struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ready         uint32                 `protobuf:"varint,1,opt,name=ready" json:"ready,omitempty"`
-	Accepted      bool                   `protobuf:"varint,2,opt,name=accepted" json:"accepted,omitempty"`
-	Reason        string                 `protobuf:"bytes,3,opt,name=reason" json:"reason,omitempty"`
-	Message       string                 `protobuf:"bytes,4,opt,name=message" json:"message,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Ready           uint32                 `protobuf:"varint,1,opt,name=ready" json:"ready,omitempty"`
+	Accepted        bool                   `protobuf:"varint,2,opt,name=accepted" json:"accepted,omitempty"`
+	Reason          string                 `protobuf:"bytes,3,opt,name=reason" json:"reason,omitempty"`
+	Message         string                 `protobuf:"bytes,4,opt,name=message" json:"message,omitempty"`
+	Previews        []*Preview             `protobuf:"bytes,5,rep,name=previews" json:"previews,omitempty"`
+	PreviewsMessage string                 `protobuf:"bytes,6,opt,name=previews_message,json=previewsMessage" json:"previews_message,omitempty"`
+	PreviewOf       string                 `protobuf:"bytes,7,opt,name=preview_of,json=previewOf" json:"preview_of,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *AppStatus) Reset() {
 	*x = AppStatus{}
-	mi := &file_wafl_app_proto_msgTypes[2]
+	mi := &file_wafl_app_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -271,7 +466,7 @@ func (x *AppStatus) String() string {
 func (*AppStatus) ProtoMessage() {}
 
 func (x *AppStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_wafl_app_proto_msgTypes[2]
+	mi := &file_wafl_app_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -284,7 +479,7 @@ func (x *AppStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppStatus.ProtoReflect.Descriptor instead.
 func (*AppStatus) Descriptor() ([]byte, []int) {
-	return file_wafl_app_proto_rawDescGZIP(), []int{2}
+	return file_wafl_app_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *AppStatus) GetReady() uint32 {
@@ -315,6 +510,27 @@ func (x *AppStatus) GetMessage() string {
 	return ""
 }
 
+func (x *AppStatus) GetPreviews() []*Preview {
+	if x != nil {
+		return x.Previews
+	}
+	return nil
+}
+
+func (x *AppStatus) GetPreviewsMessage() string {
+	if x != nil {
+		return x.PreviewsMessage
+	}
+	return ""
+}
+
+func (x *AppStatus) GetPreviewOf() string {
+	if x != nil {
+		return x.PreviewOf
+	}
+	return ""
+}
+
 type Probe struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Kind:
@@ -332,7 +548,7 @@ type Probe struct {
 
 func (x *Probe) Reset() {
 	*x = Probe{}
-	mi := &file_wafl_app_proto_msgTypes[3]
+	mi := &file_wafl_app_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -344,7 +560,7 @@ func (x *Probe) String() string {
 func (*Probe) ProtoMessage() {}
 
 func (x *Probe) ProtoReflect() protoreflect.Message {
-	mi := &file_wafl_app_proto_msgTypes[3]
+	mi := &file_wafl_app_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -357,7 +573,7 @@ func (x *Probe) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Probe.ProtoReflect.Descriptor instead.
 func (*Probe) Descriptor() ([]byte, []int) {
-	return file_wafl_app_proto_rawDescGZIP(), []int{3}
+	return file_wafl_app_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Probe) GetKind() isProbe_Kind {
@@ -440,7 +656,7 @@ type Rollout struct {
 
 func (x *Rollout) Reset() {
 	*x = Rollout{}
-	mi := &file_wafl_app_proto_msgTypes[4]
+	mi := &file_wafl_app_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -452,7 +668,7 @@ func (x *Rollout) String() string {
 func (*Rollout) ProtoMessage() {}
 
 func (x *Rollout) ProtoReflect() protoreflect.Message {
-	mi := &file_wafl_app_proto_msgTypes[4]
+	mi := &file_wafl_app_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -465,7 +681,7 @@ func (x *Rollout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Rollout.ProtoReflect.Descriptor instead.
 func (*Rollout) Descriptor() ([]byte, []int) {
-	return file_wafl_app_proto_rawDescGZIP(), []int{4}
+	return file_wafl_app_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Rollout) GetSurge() uint32 {
@@ -505,7 +721,7 @@ type Scaling struct {
 
 func (x *Scaling) Reset() {
 	*x = Scaling{}
-	mi := &file_wafl_app_proto_msgTypes[5]
+	mi := &file_wafl_app_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -517,7 +733,7 @@ func (x *Scaling) String() string {
 func (*Scaling) ProtoMessage() {}
 
 func (x *Scaling) ProtoReflect() protoreflect.Message {
-	mi := &file_wafl_app_proto_msgTypes[5]
+	mi := &file_wafl_app_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -530,7 +746,7 @@ func (x *Scaling) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Scaling.ProtoReflect.Descriptor instead.
 func (*Scaling) Descriptor() ([]byte, []int) {
-	return file_wafl_app_proto_rawDescGZIP(), []int{5}
+	return file_wafl_app_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Scaling) GetMin() uint32 {
@@ -609,7 +825,7 @@ type ScaleState struct {
 
 func (x *ScaleState) Reset() {
 	*x = ScaleState{}
-	mi := &file_wafl_app_proto_msgTypes[6]
+	mi := &file_wafl_app_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -621,7 +837,7 @@ func (x *ScaleState) String() string {
 func (*ScaleState) ProtoMessage() {}
 
 func (x *ScaleState) ProtoReflect() protoreflect.Message {
-	mi := &file_wafl_app_proto_msgTypes[6]
+	mi := &file_wafl_app_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -634,7 +850,7 @@ func (x *ScaleState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScaleState.ProtoReflect.Descriptor instead.
 func (*ScaleState) Descriptor() ([]byte, []int) {
-	return file_wafl_app_proto_rawDescGZIP(), []int{6}
+	return file_wafl_app_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ScaleState) GetDesired() uint32 {
@@ -725,7 +941,7 @@ var File_wafl_app_proto protoreflect.FileDescriptor
 
 const file_wafl_app_proto_rawDesc = "" +
 	"\n" +
-	"\x0ewafl/app.proto\x12\x04wafl\x1a\fpayday.proto\x1a\torm.proto\x1a\x13wafl/manifest.proto\x1a\x15wafl/app_source.proto\x1a\x11wafl/secret.proto\x1a\x18wafl/payday/tenant.proto\"\x95\a\n" +
+	"\x0ewafl/app.proto\x12\x04wafl\x1a\fpayday.proto\x1a\torm.proto\x1a\x13wafl/manifest.proto\x1a\x15wafl/app_source.proto\x1a\x11wafl/secret.proto\x1a\x18wafl/payday/tenant.proto\"\xcb\a\n" +
 	"\x03App\x12\x1b\n" +
 	"\x02id\x18\x01 \x01(\fB\v\xea\x82\x16\a\x10@(\x01\x82\x01\x00R\x02id\x12,\n" +
 	"\x06tenant\x18\x02 \x01(\v2\f.wafl.TenantB\x06\xf2\x82\x16\x02@\x01R\x06tenant\x12\x1f\n" +
@@ -744,7 +960,8 @@ const file_wafl_app_proto_rawDesc = "" +
 	"\arollout\x18\x16 \x01(\v2\r.wafl.RolloutB\b\xea\x82\x16\x04\x10B8\x01R\arollout\x12Q\n" +
 	"\rsecret_values\x18\x17 \x03(\v2\x1b.wafl.App.SecretValuesEntryB\x0f\xea\x82\x16\x05\x10B\x82\x01\x00\xaa\xc1\x16\x02\b\x01R\fsecretValues\x127\n" +
 	"\x06status\x18\x18 \x01(\v2\x0f.wafl.AppStatusB\x0e\xea\x82\x16\x04\x10B8\x01\xaa\xc1\x16\x02\x10\x01R\x06status\x126\n" +
-	"\tlisteners\x18\x19 \x03(\v2\x0e.wafl.ListenerB\b\xea\x82\x16\x04\x10B@\x01R\tlisteners\x1a?\n" +
+	"\tlisteners\x18\x19 \x03(\v2\x0e.wafl.ListenerB\b\xea\x82\x16\x04\x10B@\x01R\tlisteners\x124\n" +
+	"\bpreviews\x18\x1a \x01(\v2\x0e.wafl.PreviewsB\b\xea\x82\x16\x04\x10B8\x01R\bpreviews\x1a?\n" +
 	"\x11SecretValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01:4\xca\xfc\x15\x0e\x12\f\x82\x01\x00\x8a\x01\x00\x92\x01\x00\x9a\x01\x00\x8a\xbb\x16\x1e\b\n" +
@@ -753,15 +970,37 @@ const file_wafl_app_proto_rawDesc = "" +
 	"\x04\n" +
 	"\x02id\x1a\x05\n" +
 	"\x03ref d(\xe8\a0@B\x02\n" +
-	"\x00\"6\n" +
+	"\x00\"\x87\x01\n" +
+	"\bPreviews\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12\x12\n" +
+	"\x04tags\x18\x02 \x01(\tR\x04tags\x12\x10\n" +
+	"\x03max\x18\x03 \x01(\rR\x03max\x12\x15\n" +
+	"\x06ttl_ms\x18\x04 \x01(\x04R\x05ttlMs\x12&\n" +
+	"\asecrets\x18\x05 \x03(\v2\f.wafl.SecretR\asecrets\"\xe5\x01\n" +
+	"\aPreview\x12\x14\n" +
+	"\x05alias\x18\x01 \x01(\tR\x05alias\x12\x10\n" +
+	"\x03tag\x18\x02 \x01(\tR\x03tag\x12\x16\n" +
+	"\x06digest\x18\x03 \x01(\tR\x06digest\x12\x10\n" +
+	"\x03app\x18\x04 \x01(\tR\x03app\x12\x16\n" +
+	"\x06domain\x18\x05 \x01(\tR\x06domain\x12\x14\n" +
+	"\x05state\x18\x06 \x01(\tR\x05state\x12\x18\n" +
+	"\amessage\x18\a \x01(\tR\amessage\x12\x1f\n" +
+	"\vdate_change\x18\b \x01(\x04R\n" +
+	"dateChange\x12\x1f\n" +
+	"\vdate_expire\x18\t \x01(\x04R\n" +
+	"dateExpire\"6\n" +
 	"\bListener\x12\x16\n" +
 	"\x06socket\x18\x01 \x01(\tR\x06socket\x12\x12\n" +
-	"\x04port\x18\x02 \x01(\rR\x04port\"o\n" +
+	"\x04port\x18\x02 \x01(\rR\x04port\"\xe4\x01\n" +
 	"\tAppStatus\x12\x14\n" +
 	"\x05ready\x18\x01 \x01(\rR\x05ready\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\bR\baccepted\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x18\n" +
-	"\amessage\x18\x04 \x01(\tR\amessage\"\xc5\x01\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\x12)\n" +
+	"\bpreviews\x18\x05 \x03(\v2\r.wafl.PreviewR\bpreviews\x12)\n" +
+	"\x10previews_message\x18\x06 \x01(\tR\x0fpreviewsMessage\x12\x1d\n" +
+	"\n" +
+	"preview_of\x18\a \x01(\tR\tpreviewOf\"\xc5\x01\n" +
 	"\x05Probe\x12\x14\n" +
 	"\x04http\x18\x01 \x01(\tH\x00R\x04http\x12\x14\n" +
 	"\x04grpc\x18\x02 \x01(\tH\x00R\x04grpc\x12%\n" +
@@ -813,38 +1052,43 @@ func file_wafl_app_proto_rawDescGZIP() []byte {
 	return file_wafl_app_proto_rawDescData
 }
 
-var file_wafl_app_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_wafl_app_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_wafl_app_proto_goTypes = []any{
 	(*App)(nil),        // 0: wafl.App
-	(*Listener)(nil),   // 1: wafl.Listener
-	(*AppStatus)(nil),  // 2: wafl.AppStatus
-	(*Probe)(nil),      // 3: wafl.Probe
-	(*Rollout)(nil),    // 4: wafl.Rollout
-	(*Scaling)(nil),    // 5: wafl.Scaling
-	(*ScaleState)(nil), // 6: wafl.ScaleState
-	nil,                // 7: wafl.App.SecretValuesEntry
-	(*Tenant)(nil),     // 8: wafl.Tenant
-	(*Manifest)(nil),   // 9: wafl.Manifest
-	(*AppSource)(nil),  // 10: wafl.AppSource
-	(*Secret)(nil),     // 11: wafl.Secret
+	(*Previews)(nil),   // 1: wafl.Previews
+	(*Preview)(nil),    // 2: wafl.Preview
+	(*Listener)(nil),   // 3: wafl.Listener
+	(*AppStatus)(nil),  // 4: wafl.AppStatus
+	(*Probe)(nil),      // 5: wafl.Probe
+	(*Rollout)(nil),    // 6: wafl.Rollout
+	(*Scaling)(nil),    // 7: wafl.Scaling
+	(*ScaleState)(nil), // 8: wafl.ScaleState
+	nil,                // 9: wafl.App.SecretValuesEntry
+	(*Tenant)(nil),     // 10: wafl.Tenant
+	(*Manifest)(nil),   // 11: wafl.Manifest
+	(*AppSource)(nil),  // 12: wafl.AppSource
+	(*Secret)(nil),     // 13: wafl.Secret
 }
 var file_wafl_app_proto_depIdxs = []int32{
-	8,  // 0: wafl.App.tenant:type_name -> wafl.Tenant
-	9,  // 1: wafl.App.manifest:type_name -> wafl.Manifest
-	5,  // 2: wafl.App.scaling:type_name -> wafl.Scaling
-	6,  // 3: wafl.App.state:type_name -> wafl.ScaleState
-	10, // 4: wafl.App.source:type_name -> wafl.AppSource
-	11, // 5: wafl.App.secrets:type_name -> wafl.Secret
-	3,  // 6: wafl.App.readiness:type_name -> wafl.Probe
-	4,  // 7: wafl.App.rollout:type_name -> wafl.Rollout
-	7,  // 8: wafl.App.secret_values:type_name -> wafl.App.SecretValuesEntry
-	2,  // 9: wafl.App.status:type_name -> wafl.AppStatus
-	1,  // 10: wafl.App.listeners:type_name -> wafl.Listener
-	11, // [11:11] is the sub-list for method output_type
-	11, // [11:11] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	10, // 0: wafl.App.tenant:type_name -> wafl.Tenant
+	11, // 1: wafl.App.manifest:type_name -> wafl.Manifest
+	7,  // 2: wafl.App.scaling:type_name -> wafl.Scaling
+	8,  // 3: wafl.App.state:type_name -> wafl.ScaleState
+	12, // 4: wafl.App.source:type_name -> wafl.AppSource
+	13, // 5: wafl.App.secrets:type_name -> wafl.Secret
+	5,  // 6: wafl.App.readiness:type_name -> wafl.Probe
+	6,  // 7: wafl.App.rollout:type_name -> wafl.Rollout
+	9,  // 8: wafl.App.secret_values:type_name -> wafl.App.SecretValuesEntry
+	4,  // 9: wafl.App.status:type_name -> wafl.AppStatus
+	3,  // 10: wafl.App.listeners:type_name -> wafl.Listener
+	1,  // 11: wafl.App.previews:type_name -> wafl.Previews
+	13, // 12: wafl.Previews.secrets:type_name -> wafl.Secret
+	2,  // 13: wafl.AppStatus.previews:type_name -> wafl.Preview
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_wafl_app_proto_init() }
@@ -856,7 +1100,7 @@ func file_wafl_app_proto_init() {
 	file_wafl_app_source_proto_init()
 	file_wafl_secret_proto_init()
 	file_wafl_payday_tenant_proto_init()
-	file_wafl_app_proto_msgTypes[3].OneofWrappers = []any{
+	file_wafl_app_proto_msgTypes[5].OneofWrappers = []any{
 		(*Probe_Http)(nil),
 		(*Probe_Grpc)(nil),
 	}
@@ -866,7 +1110,7 @@ func file_wafl_app_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_wafl_app_proto_rawDesc), len(file_wafl_app_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

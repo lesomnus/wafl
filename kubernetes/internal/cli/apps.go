@@ -426,7 +426,7 @@ func appCommand(o *options) *cobra.Command {
 		}
 		for key := range changes {
 			switch key {
-			case "name", "replicas", "manifest", "scaling", "secrets", "readiness", "rollout", "secretValues", "secret_values":
+			case "name", "replicas", "manifest", "scaling", "secrets", "readiness", "rollout", "previews", "secretValues", "secret_values":
 			default:
 				return errors.New("patch contains an unknown or read-only field")
 			}
@@ -499,8 +499,25 @@ func appCommand(o *options) *cobra.Command {
 	var instance string
 	var cursor uint64
 	var limit uint32
+	var preview string
 	logs := &cobra.Command{Use: "logs ID|@ALIAS", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		q := &wf.AppTailRequest{Ref: reference(args[0]), Follow: follow, Cursor: cursor, Limit: limit}
+		if preview != "" {
+			// A preview is an App of its own; the owner's status names it.
+			owner, e := o.apps().Get(cmd.Context(), request(o, &wf.AppGetRequest{Ref: q.Ref}))
+			if e != nil {
+				return e
+			}
+			q.Ref = nil
+			for _, p := range owner.Msg.GetStatus().GetPreviews() {
+				if (p.Alias == preview || p.Tag == preview) && p.App != "" {
+					q.Ref = &wf.AppRef{Key: &wf.AppRef_Alias{Alias: p.App}}
+				}
+			}
+			if q.Ref == nil {
+				return errors.New("the App has no active preview of that alias or tag")
+			}
+		}
 		if instance != "" {
 			id, e := parseID(instance, 7)
 			if e != nil {
@@ -532,6 +549,7 @@ func appCommand(o *options) *cobra.Command {
 	}}
 	logs.Flags().BoolVarP(&follow, "follow", "f", false, "Follow the selected execution")
 	logs.Flags().StringVar(&instance, "instance", "", "Select an execution by ID")
+	logs.Flags().StringVar(&preview, "preview", "", "Read a preview of the App, by alias or tag")
 	logs.Flags().Uint64Var(&cursor, "cursor", 0, "Resume beyond a sequence; requires --instance")
 	logs.Flags().Uint32Var(&limit, "limit", 0, "Initial history records; zero returns retained history")
 	root.AddCommand(add, get, list, erase, update, logs)

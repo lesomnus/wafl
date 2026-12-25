@@ -207,6 +207,10 @@ func (s *suite) remove(a *unstructured.Unstructured) {
 }
 func (s *suite) forward(resource string, remote int) string {
 	s.t.Helper()
+	return s.forwardIn("wafl-system", resource, remote)
+}
+func (s *suite) forwardIn(namespace, resource string, remote int) string {
+	s.t.Helper()
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		s.t.Fatal(e)
@@ -214,7 +218,7 @@ func (s *suite) forward(resource string, remote int) string {
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 	ctx, cancel := context.WithCancel(s.ctx)
-	cmd := exec.CommandContext(ctx, "kubectl", "--kubeconfig", s.kubeconfig, "-n", "wafl-system", "port-forward", resource, fmt.Sprintf("%d:%d", port, remote))
+	cmd := exec.CommandContext(ctx, "kubectl", "--kubeconfig", s.kubeconfig, "-n", namespace, "port-forward", resource, fmt.Sprintf("%d:%d", port, remote))
 	if e = cmd.Start(); e != nil {
 		cancel()
 		s.t.Fatal(e)
@@ -494,6 +498,12 @@ func TestNativePlatform(t *testing.T) {
 			t.Fatalf("leader change invented an App revision: %v", e)
 		}
 		s.remove(a)
+	})
+	t.Run("previews_follow_registry_tags", func(t *testing.T) {
+		s := *s
+		s.t = t
+		s.diagnoseOnFailure()
+		s.previews(socket, grpc)
 	})
 	t.Run("cli_controller_api_without_kubernetes", func(t *testing.T) {
 		if s.cli == "" {
