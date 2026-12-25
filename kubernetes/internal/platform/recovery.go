@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -110,6 +111,9 @@ func (c *Controller) reap(ctx context.Context) error {
 			}
 			provider := &Provider{Clients: c.Clients, Namespace: c.Namespace}
 			if e = provider.finish(ctx, p); e != nil {
+				// The Node stays until this succeeds; say why, or a missing
+				// permission looks like a drain that never ends.
+				slog.Error("release execution of removed runner", "node", node.Name, "pod", p.Namespace+"/"+p.Name, "error", e)
 				pending = true
 			}
 		}

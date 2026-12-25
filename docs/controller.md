@@ -97,7 +97,7 @@ controller의 `:8082/metrics`는 leader가 읽은 부하를 Prometheus text 형�
 | CRD | `observers.wafl.opt.td`(status: `draining`, `closed`, `closedAt`) |
 | `wafl-controller` ClusterRole | `wafl.opt.td`의 `observers`, `observers/status`: get, list, watch, create, update, patch, delete |
 | `wafl-node` ClusterRole | `wafl.opt.td`의 `observers`: get, list, watch |
-| `wafl-controller` Role(시스템 namespace) | `configmaps`: list(실행 receipt 조회) |
+| `wafl-controller` Role(시스템 namespace) | `configmaps`: list, delete(실행 receipt 조회, 사라진 runner의 receipt 회수) |
 | `wafl-node` Role(시스템 namespace) | `configmaps`: get, list, create, update, delete(실행 receipt) |
 | 프록시 컨테이너 | `WAFL_POD_NAME`(`metadata.name`), `WAFL_POD_UID`(`metadata.uid`) downward API 환경 변수 |
 
