@@ -115,10 +115,26 @@ func (s *suite) tcp(t *testing.T) {
 			t.Fatal(err)
 		}
 		tcpFinish(t, second)
+		// Longer than idleMs: the open connection alone must keep its execution.
 		time.Sleep(4 * time.Second)
-		if n := len(s.pods(a)); n != 1 {
-			t.Fatalf("idle open TCP connection kept %d executions, not exactly one", n)
-		}
+		// The second connection may have started another execution for a
+		// moment. Scaling back takes downMs and the removed Pod then drains, so
+		// a fixed instant can still see it. What must hold is where this
+		// settles: one execution that is not being removed, the one holding
+		// the connection.
+		var kept []string
+		eventually(t, "idle open TCP connection keeps exactly its own execution", 30*time.Second, func() bool {
+			kept = kept[:0]
+			for _, p := range s.pods(a) {
+				if p.DeletionTimestamp == nil {
+					kept = append(kept, p.Name)
+				}
+			}
+			if len(kept) == 0 {
+				t.Fatalf("idle open TCP connection lost its execution %s", oldPod.Name)
+			}
+			return len(kept) == 1 && kept[0] == oldPod.Name
+		})
 		// Roll out a new version while keeping the old connection alive.
 		patch := filepath.Join(t.TempDir(), "patch.yaml")
 		if err := os.WriteFile(patch, []byte("manifest:\n  env:\n    GREETING: new\n"), 0600); err != nil {
