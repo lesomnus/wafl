@@ -342,6 +342,9 @@ func TestPreviewsFollowRegistryTags(t *testing.T) {
 	if len(spec.Secrets) != 1 || spec.Secrets[0].Env != "TOKEN" || spec.Secrets[0].GetSecretKeyRef().GetName() != "preview" {
 		t.Fatalf("a preview gets the previews secrets and never the App's own: %v", spec.Secrets)
 	}
+	if inherited, e := previewSpec(&wf.App{Manifest: spec.Manifest, Scaling: &wf.Scaling{Max: 4, Lobby: true}, Previews: &wf.Previews{}}, repository{}, &previewEntry{}); e != nil || inherited["scaling"].(map[string]any)["lobby"] != true {
+		t.Fatalf("a preview inherits the lobby: %v %v", inherited, e)
+	}
 	routed := false
 	for _, r := range h.c.routing().Routes {
 		routed = routed || slices.Contains(r.Hosts, "a--hello.example.test")

@@ -43,6 +43,7 @@ func (c *Controller) routing() *wf.Routing {
 		for _, listener := range listeners {
 			r := &wf.Route{App: ID(10, string(a.GetUID())), Tenant: a.GetNamespace(), Port: listener.Port, Protocol: spec.Manifest.Protocol, Suspended: spec.Scaling == nil && spec.Replicas == 0, Waiting: waiting, WaitMs: wait}
 			if listener.Port == 0 {
+				r.Lobby = spec.Scaling.GetLobby()
 				name := appName(a)
 				r.Hosts = []string{spec.Domain, name, name + "." + a.GetNamespace(), name + "." + a.GetNamespace() + ".svc", name + "." + a.GetNamespace() + ".svc.cluster.local"}
 			}
@@ -58,10 +59,47 @@ func (c *Controller) routing() *wf.Routing {
 					r.Targets = append(r.Targets, &wf.RouteTarget{Placement: placementID(p), Address: address})
 				}
 			}
+			if r.Lobby && len(r.Targets) == 0 {
+				r.Stage = startupStage(pods, string(a.GetUID()))
+			}
 			result.Routes = append(result.Routes, r)
 		}
 	}
 	return result
+}
+
+// From the least to the most advanced; a healthy Pod further along hides a
+// failing one.
+var stages = []string{"waking", "scheduling", "failing", "preparing", "starting", "checking"}
+
+// startupStage is the most advanced stage among the App's Pods, for display only.
+func startupStage(pods []*core.Pod, app string) string {
+	best := 0
+	for _, p := range pods {
+		if p.Labels[AppUID] == app && p.DeletionTimestamp == nil {
+			best = max(best, slices.Index(stages, podStage(p)))
+		}
+	}
+	return stages[best]
+}
+
+// podStage reads the reasons Provider.publish gives a Pod that is not ready.
+func podStage(p *core.Pod) string {
+	if p.Spec.NodeName == "" {
+		return "scheduling"
+	}
+	switch p.Status.Reason {
+	case "Preparing":
+		return "preparing"
+	case "Starting":
+		return "starting"
+	case "ExecutionBackoff", "ExecutionFailed", "CreateContainerError", "CreateContainerConfigError":
+		return "failing"
+	}
+	if p.Status.Phase == core.PodRunning {
+		return "checking"
+	}
+	return "scheduling"
 }
 
 func (a *AppAPI) Wake(ctx context.Context, request *connect.Request[wf.AppWakeRequest]) (*connect.Response[wf.App], error) {
