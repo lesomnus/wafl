@@ -54,7 +54,7 @@ gRPC는 `manifest.protocol: h2c`와 필요한 경우 `readiness.grpc`를 지정�
 
 `scaling.lobby: true`이면 준비된 실행이 없을 때 브라우저로 연 페이지에 빈 화면 대신 기동 단계를 보여 주고, 준비되면 페이지가 스스로 새로고침합니다.
 
-- `GET`이고 `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`인 HTTP 요청만 해당합니다. API 호출, `fetch`, gRPC, POST는 지금처럼 기다립니다. TCP App에서는 효과가 없습니다.
+- `GET`이고 `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`인 HTTP 요청만 해당합니다. 일반 HTTP처럼 브라우저가 `Sec-Fetch-*`를 보내지 않는 경우에는 `Upgrade-Insecure-Requests: 1`이고 `Accept`에 `text/html`이 있는 요청입니다. API 호출, `fetch`, gRPC, POST는 지금처럼 기다립니다. TCP App에서는 효과가 없습니다.
 - 1초까지는 다른 요청처럼 기다리고, 그 안에 준비되면 로비 없이 전달합니다. 1초가 지나면 로비를 `503`, `Cache-Control: no-store`, `Retry-After: 1`로 응답합니다.
 
 로비는 같은 host의 예약 경로 두 개를 씁니다. `lobby`를 켠 App에서만 proxy가 답하고, 끈 App에서는 앱으로 전달합니다.

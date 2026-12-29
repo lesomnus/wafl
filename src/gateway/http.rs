@@ -60,6 +60,16 @@ fn lobby(request: &RequestHeader) -> Option<Lobby> {
         _ if is("sec-fetch-mode", "navigate") && is("sec-fetch-dest", "document") => {
             Some(Lobby::Page)
         }
+        // Browsers send no Sec-Fetch-* over plain HTTP, only these.
+        _ if request.headers.get("sec-fetch-mode").is_none()
+            && is("upgrade-insecure-requests", "1")
+            && request
+                .headers
+                .get("accept")
+                .is_some_and(|v| v.to_str().is_ok_and(|v| v.contains("text/html"))) =>
+        {
+            Some(Lobby::Page)
+        }
         _ => None,
     }
 }
@@ -290,5 +300,36 @@ mod tests {
         for v in ["", "10", "1x", "123456789S", "-1S"] {
             assert_eq!(grpc_timeout(v), None);
         }
+    }
+    #[test]
+    fn lobby_page_is_for_browser_navigations() {
+        let page = |method: &str, headers: &[(&'static str, &str)]| {
+            let mut request = RequestHeader::build(method, b"/", None).unwrap();
+            for (name, value) in headers {
+                request.insert_header(*name, *value).unwrap();
+            }
+            matches!(lobby(&request), Some(Lobby::Page))
+        };
+        let secure = [
+            ("sec-fetch-mode", "navigate"),
+            ("sec-fetch-dest", "document"),
+        ];
+        let plain = [
+            ("upgrade-insecure-requests", "1"),
+            ("accept", "text/html,*/*;q=0.8"),
+        ];
+        assert!(page("GET", &secure));
+        assert!(page("GET", &plain));
+        assert!(!page("POST", &secure));
+        assert!(!page("GET", &[("accept", "text/html")]));
+        assert!(!page(
+            "GET",
+            &[("sec-fetch-mode", "navigate"), ("sec-fetch-dest", "iframe")]
+        ));
+        // A fetch() names its mode, so the plain-HTTP headers do not apply.
+        assert!(!page(
+            "GET",
+            &[("sec-fetch-mode", "cors"), plain[0], plain[1]]
+        ));
     }
 }

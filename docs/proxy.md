@@ -46,7 +46,7 @@ TLS를 종료하는 기존 ingress 뒤에 배치할 수도 있습니다. 일반 
 - `GET /.well-known/wafl/lobby/ready`: 위의 기동 대기를 그대로 거쳐, 준비되면 `204`를 답합니다. 실패는 일반 요청과 같습니다(`waitMs`를 넘기면 504).
 - `GET /.well-known/wafl/lobby/stage`: 현재 snapshot의 단계를 `{"stage":"preparing","ready":false}`로 즉시 답합니다. 기동을 요청하지 않습니다.
 
-브라우저는 HTTPS나 localhost에서만 `Sec-Fetch-*`를 보냅니다. 일반 HTTP 주소로 연 페이지는 로비 없이 기존처럼 기다립니다.
+브라우저는 HTTPS나 localhost에서만 `Sec-Fetch-*`를 보냅니다. 이 헤더가 없는 일반 HTTP 요청은 `Upgrade-Insecure-Requests: 1`이고 `Accept`에 `text/html`이 있으면 탐색 요청으로 봅니다.
 
 ### 연결 재사용
 
