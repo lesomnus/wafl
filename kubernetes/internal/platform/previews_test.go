@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -488,6 +489,36 @@ func TestPreviewsThatCannotBeServedAreReported(t *testing.T) {
 	if got := h.previewNames(); len(entries) != len(want) || entries["preview-x_y"]["state"] != previewActive || !slices.Equal(got, []string{"x-y--hello"}) {
 		t.Fatal("a new leader's failed first reading withdrew previews:", states(entries), got)
 	}
+}
+
+func TestPreviewAliasStaysWithTheTagThatHoldsIt(t *testing.T) {
+	h := previewFixture(t, map[string]any{})
+	check := func(holder string, n int, want map[string]string) {
+		t.Helper()
+		if got := states(h.round()); !maps.Equal(got, want) {
+			t.Fatalf("states: %v, want %v", got, want)
+		}
+		if got := h.previewNames(); !slices.Equal(got, []string{"x-y--hello"}) {
+			t.Fatal("preview Apps:", got)
+		}
+		child := h.apps()["x-y--hello"]
+		if spec, e := decodeApp(child); e != nil || spec.Manifest.Bundle.Digest != layer(n) || child.GetAnnotations()[PreviewTag] != holder {
+			t.Fatalf("serves %v of %s, want %s of %s: %v", spec.GetManifest().GetBundle(), child.GetAnnotations()[PreviewTag], layer(n), holder, e)
+		}
+	}
+	h.registry.set("preview-x_y", single(1))
+	check("preview-x_y", 1, map[string]string{"preview-x_y": previewActive})
+	h.registry.set("preview-x.y", single(2))
+	check("preview-x_y", 1, map[string]string{"preview-x_y": previewActive, "preview-x.y": previewConflict})
+	// The holder moves, to the other tag's bundle at last: it is still the holder.
+	for _, n := range []int{3, 2} {
+		h.registry.set("preview-x_y", single(n))
+		check("preview-x_y", n, map[string]string{"preview-x_y": previewActive, "preview-x.y": previewConflict})
+	}
+	// Once it is gone the other tag holds the alias, and keeps it from then on,
+	// even though its bundle is the same.
+	h.registry.set("preview-x_y", "")
+	check("preview-x.y", 2, map[string]string{"preview-x.y": previewActive})
 }
 
 func TestPreviewAppsAreChangedOnlyThroughTheirOwner(t *testing.T) {

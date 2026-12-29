@@ -340,9 +340,19 @@ func (c *Controller) previews(ctx context.Context, a *unstructured.Unstructured,
 			candidates = append(candidates, entry)
 		}
 	}
-	// Two tags of one alias: the one seen first keeps it, so a new tag never
-	// takes a running preview away.
-	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].change < candidates[j].change })
+	// Two tags of one alias: the one its preview App serves keeps it, or else the
+	// one seen first, so a new tag never takes a running preview away.
+	served := map[string]string{}
+	for _, child := range children {
+		served[child.GetName()] = child.GetAnnotations()[PreviewTag]
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		x, y := candidates[i], candidates[j]
+		if held := served[x.app] == x.tag; held != (served[y.app] == y.tag) {
+			return held
+		}
+		return x.change < y.change
+	})
 	holders := map[string]*previewEntry{}
 	free := candidates[:0]
 	for _, entry := range candidates {
@@ -448,7 +458,7 @@ func (c *Controller) applyPreview(ctx context.Context, a *unstructured.Unstructu
 		}
 		return nil
 	}
-	if child.GetAnnotations()[PreviewSpec] != asked {
+	if have := child.GetAnnotations(); have[PreviewSpec] != asked || have[PreviewTag] != entry.tag {
 		next := child.DeepCopy()
 		next.Object["spec"] = desired
 		annotations := next.GetAnnotations()
