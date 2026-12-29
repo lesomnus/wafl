@@ -134,7 +134,7 @@ Manifest 수치 필드의 0은 기본값을 선택합니다. runner의 `capacity
 | `Drain` | `InstanceDrainRequest` → `Instance` | 새 수락/자동 재기동 차단, 기존 요청 대기 후 Stop. Start로 재개 |
 | `Halt` | `InstanceStopRequest` → `Instance` | 직결 전용. Drain된 실행을 종료하고 포트 예약은 보존. session과 revision 필수 |
 | `Release` | `InstanceReleaseRequest` → `Instance` | 직결 전용. Drain 후 외부 경로·연결 정리 확인을 받아 실행 종료와 포트 반환 |
-| `Seal` | `InstanceSealRequest` → `InstanceSealResponse` | 현재 runner 세션에서 해당 ID의 후속 Add 차단. session 필수. 이미 공개된 실행의 종료는 별도 |
+| `Seal` | `InstanceSealRequest` → `InstanceSealResponse` | 현재 runner 세션에서 해당 ID의 후속 Add 차단. session 필수. 최근 `capacity.tombstones`개(기본 65536)만 기억하며, 그보다 오래된 ID의 늦은 Add는 막지 못함. 이미 공개된 실행의 종료는 별도 |
 | `Tail` | `InstanceTailRequest` → `stream Log` | 보관한 stdout/stderr 조회. `follow: true`이면 계속 구독 |
 
 HTTP 경로는 `/wafl.InstanceService/<동사>`입니다. 모두 인증 없이 호출하며 tenant에 따른 접근 범위를 제한하지 않습니다. `tenant`는 entity 소속 정보입니다. 관리 RPC와 앱 트래픽 모두 별도의 토큰 설정이 없습니다.
