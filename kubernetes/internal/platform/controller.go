@@ -182,7 +182,7 @@ func (c *Controller) status(ctx context.Context, a *unstructured.Unstructured, d
 		status["desired"] = int64(*d.Spec.Replicas)
 		status["ready"] = int64(d.Status.ReadyReplicas)
 		status["revision"] = d.Generation
-		if d.Status.ObservedGeneration >= d.Generation && d.Status.UpdatedReplicas == *d.Spec.Replicas && d.Status.AvailableReplicas >= *d.Spec.Replicas {
+		if d.Status.ObservedGeneration >= d.Generation && d.Status.UpdatedReplicas == *d.Spec.Replicas && d.Status.Replicas == *d.Spec.Replicas && d.Status.AvailableReplicas >= *d.Spec.Replicas {
 			readyValue, reason, message = "True", "Available", "desired executions are available"
 			if *d.Spec.Replicas == 0 {
 				reason, message = "ScaledToZero", "first request activates the App"

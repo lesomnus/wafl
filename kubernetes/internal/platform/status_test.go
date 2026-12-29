@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -66,4 +67,28 @@ func readyCondition(t *testing.T, c *Controller) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// During a surge the updated and the available execution may be different ones.
+func TestAvailableOnlyAfterOldExecutionsAreGone(t *testing.T) {
+	for _, v := range []struct {
+		desired, updated, available, total int32
+		ready, reason                      string
+	}{
+		{1, 1, 1, 2, "False", "Progressing"},
+		{1, 1, 1, 1, "True", "Available"},
+		{0, 0, 0, 0, "True", "Suspended"},
+	} {
+		a, s := fixture()
+		c := &Controller{Clients: &Clients{Dynamic: fakeDynamic(a)}}
+		d := deployment(a, s, nil)
+		d.Spec.Replicas = Ptr(v.desired)
+		d.Status = apps.DeploymentStatus{UpdatedReplicas: v.updated, AvailableReplicas: v.available, Replicas: v.total}
+		if e := c.status(context.Background(), a, d, nil); e != nil {
+			t.Fatal(e)
+		}
+		if ready, reason := readyCondition(t, c); ready != v.ready || reason != v.reason {
+			t.Errorf("%+v: Ready=%s %s", v, ready, reason)
+		}
+	}
 }
