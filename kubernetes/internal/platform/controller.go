@@ -143,8 +143,7 @@ func (c *Controller) reconcile(ctx context.Context, key string) (time.Duration, 
 			return 0, e
 		}
 		if e != nil {
-			_ = c.status(ctx, a, nil, e)
-			return time.Second, nil
+			return time.Second, c.status(ctx, a, nil, e)
 		}
 		var errs []error
 		if e = c.endpoints(ctx, a, d); e != nil {
@@ -153,7 +152,9 @@ func (c *Controller) reconcile(ctx context.Context, key string) (time.Duration, 
 		if e = c.scale(ctx, a, d); e != nil {
 			errs = append(errs, fmt.Errorf("scale: %w", e))
 		}
-		_ = c.status(ctx, a, d, nil)
+		if e = c.status(ctx, a, d, nil); e != nil {
+			errs = append(errs, fmt.Errorf("write status: %w", e))
+		}
 		after := again
 		if spec.Scaling != nil {
 			after = time.Second
