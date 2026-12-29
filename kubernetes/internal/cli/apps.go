@@ -545,8 +545,17 @@ func appCommand(o *options) *cobra.Command {
 					return e
 				}
 			}
+			cursor = stream.Msg().Sequence
 		}
-		return stream.Err()
+		e = stream.Err()
+		if id := stream.ResponseHeader().Get("wafl-instance"); e != nil && id != "" {
+			hint := "resume with: --instance " + id
+			if cursor != 0 {
+				hint += fmt.Sprintf(" --cursor %d", cursor)
+			}
+			fmt.Fprintln(cmd.ErrOrStderr(), hint)
+		}
+		return e
 	}}
 	logs.Flags().BoolVarP(&follow, "follow", "f", false, "Follow the selected execution")
 	logs.Flags().StringVar(&instance, "instance", "", "Select an execution by ID")

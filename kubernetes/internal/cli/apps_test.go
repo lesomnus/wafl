@@ -171,3 +171,40 @@ func TestLogsPreviewPrefersExactTag(t *testing.T) {
 		}
 	}
 }
+func TestLogsPrintHowToResumeBrokenStream(t *testing.T) {
+	withoutKubernetes(t)
+	const id = "00000000-0000-8000-8007-000000000001"
+	mux := http.NewServeMux()
+	mux.Handle(waflconnect.NewAppServiceHandler(&appStub{tail: func(_ context.Context, _ *connect.Request[wf.AppTailRequest], out *connect.ServerStream[wf.Log]) error {
+		out.ResponseHeader().Set("wafl-instance", id)
+		for _, v := range []*wf.Log{{Sequence: 41, Data: []byte("one\n")}, {Sequence: 42, Data: []byte("two\n")}} {
+			if e := out.Send(v); e != nil {
+				return e
+			}
+		}
+		return connect.NewError(connect.CodeUnavailable, fmt.Errorf("runner lost"))
+	}}))
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	stdout, e := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer stdout.Close()
+	original := os.Stdout
+	os.Stdout = stdout
+	defer func() { os.Stdout = original }()
+	var stderr bytes.Buffer
+	command := Command()
+	command.SetErr(&stderr)
+	command.SetArgs([]string{"--endpoint", server.URL, "app", "logs", "@hello"})
+	if e = command.Execute(); connect.CodeOf(e) != connect.CodeUnavailable {
+		t.Fatalf("stream error was lost: %v", e)
+	}
+	if b, e := os.ReadFile(stdout.Name()); e != nil || string(b) != "one\ntwo\n" {
+		t.Fatalf("stdout %q: %v", b, e)
+	}
+	if stderr.String() != "resume with: --instance "+id+" --cursor 42\n" {
+		t.Fatalf("stderr %q", stderr.String())
+	}
+}
