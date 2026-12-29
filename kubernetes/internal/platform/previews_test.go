@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -487,6 +489,70 @@ func TestPreviewsThatCannotBeServedAreReported(t *testing.T) {
 	entries = h.round()
 	if got := h.previewNames(); len(entries) != len(want) || entries["preview-x_y"]["state"] != previewActive || !slices.Equal(got, []string{"x-y--hello"}) {
 		t.Fatal("a new leader's failed first reading withdrew previews:", states(entries), got)
+	}
+}
+
+func TestPreviewAliasStaysWithTheTagThatHoldsIt(t *testing.T) {
+	h := previewFixture(t, map[string]any{})
+	check := func(holder string, n int, want map[string]string) {
+		t.Helper()
+		if got := states(h.round()); !maps.Equal(got, want) {
+			t.Fatalf("states: %v, want %v", got, want)
+		}
+		if got := h.previewNames(); !slices.Equal(got, []string{"x-y--hello"}) {
+			t.Fatal("preview Apps:", got)
+		}
+		child := h.apps()["x-y--hello"]
+		if spec, e := decodeApp(child); e != nil || spec.Manifest.Bundle.Digest != layer(n) || child.GetAnnotations()[PreviewTag] != holder {
+			t.Fatalf("serves %v of %s, want %s of %s: %v", spec.GetManifest().GetBundle(), child.GetAnnotations()[PreviewTag], layer(n), holder, e)
+		}
+	}
+	h.registry.set("preview-x_y", single(1))
+	check("preview-x_y", 1, map[string]string{"preview-x_y": previewActive})
+	h.registry.set("preview-x.y", single(2))
+	check("preview-x_y", 1, map[string]string{"preview-x_y": previewActive, "preview-x.y": previewConflict})
+	// The holder moves, to the other tag's bundle at last: it is still the holder.
+	for _, n := range []int{3, 2} {
+		h.registry.set("preview-x_y", single(n))
+		check("preview-x_y", n, map[string]string{"preview-x_y": previewActive, "preview-x.y": previewConflict})
+	}
+	// Once it is gone the other tag holds the alias, and keeps it from then on,
+	// even though its bundle is the same.
+	h.registry.set("preview-x_y", "")
+	check("preview-x.y", 2, map[string]string{"preview-x.y": previewActive})
+}
+
+func TestPreviewsWaitForTheFirstReadingOfANewSource(t *testing.T) {
+	h := previewFixture(t, map[string]any{"max": int64(1)})
+	h.registry.set("preview-a", single(1))
+	h.registry.set("preview-b", single(2))
+	h.round()
+	before := h.apps()["a--hello"]
+	// The new repository cannot be read. The larger max also makes room for a
+	// preview that has no App yet.
+	other, repo := registryFixture(t)
+	other.fail = 503
+	owner := h.apps()["hello"]
+	owner.Object["spec"].(map[string]any)["previews"] = map[string]any{"source": repo.base + "/" + repo.name, "max": int64(2)}
+	if _, e := h.c.Clients.Dynamic.Resource(Apps).Namespace("demo").Update(context.Background(), owner, meta.UpdateOptions{}); e != nil {
+		t.Fatal(e)
+	}
+	writes := h.writes()
+	entries := h.round()
+	if h.writes() != writes || !reflect.DeepEqual(h.apps()["a--hello"].Object, before.Object) || !slices.Equal(h.previewNames(), []string{"a--hello"}) {
+		t.Fatal("a preview was written from the old repository's table:", h.previewNames(), h.apps()["a--hello"])
+	}
+	if entries["preview-a"]["state"] != previewActive || entries["preview-b"]["state"] != previewRejected || entries["preview-b"]["message"] == nil {
+		t.Fatal("states before the first reading:", entries)
+	}
+	other.mu.Lock()
+	other.fail = 0
+	other.mu.Unlock()
+	other.set("preview-a", single(3))
+	entries = h.round()
+	spec, e := decodeApp(h.apps()["a--hello"])
+	if e != nil || spec.Manifest.Bundle.GetUrl() != repo.blob(layer(3)) || spec.Manifest.Bundle.Digest != layer(3) || len(entries) != 1 {
+		t.Fatal("the new repository was not followed:", spec, entries, e)
 	}
 }
 

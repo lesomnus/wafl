@@ -340,9 +340,19 @@ func (c *Controller) previews(ctx context.Context, a *unstructured.Unstructured,
 			candidates = append(candidates, entry)
 		}
 	}
-	// Two tags of one alias: the one seen first keeps it, so a new tag never
-	// takes a running preview away.
-	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].change < candidates[j].change })
+	// Two tags of one alias: the one its preview App serves keeps it, or else the
+	// one seen first, so a new tag never takes a running preview away.
+	served := map[string]string{}
+	for _, child := range children {
+		served[child.GetName()] = child.GetAnnotations()[PreviewTag]
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		x, y := candidates[i], candidates[j]
+		if held := served[x.app] == x.tag; held != (served[y.app] == y.tag) {
+			return held
+		}
+		return x.change < y.change
+	})
 	holders := map[string]*previewEntry{}
 	free := candidates[:0]
 	for _, entry := range candidates {
@@ -377,7 +387,7 @@ func (c *Controller) previews(ctx context.Context, a *unstructured.Unstructured,
 		}
 	}
 	for name, entry := range wanted {
-		if e := c.applyPreview(ctx, a, spec, repo, entry, existing[name]); e != nil {
+		if e := c.applyPreview(ctx, a, spec, repo, entry, existing[name], r.tags != nil); e != nil {
 			entry.state, entry.message = previewRejected, e.Error()
 		}
 	}
@@ -417,8 +427,10 @@ func previewSpec(spec *wf.App, repo repository, entry *previewEntry) (map[string
 }
 
 // applyPreview creates the preview App or brings it to the tag's bundle and the
-// owner's current settings. The returned error is why the preview is not served.
-func (c *Controller) applyPreview(ctx context.Context, a *unstructured.Unstructured, spec *wf.App, repo repository, entry *previewEntry, child *unstructured.Unstructured) error {
+// owner's current settings. Until the declared repository was read, the digest
+// may be of another one, so nothing is written. The returned error is why the
+// preview is not served.
+func (c *Controller) applyPreview(ctx context.Context, a *unstructured.Unstructured, spec *wf.App, repo repository, entry *previewEntry, child *unstructured.Unstructured, read bool) error {
 	desired, e := previewSpec(spec, repo, entry)
 	if e != nil {
 		return errors.New("the App's settings cannot be given to a preview")
@@ -426,6 +438,9 @@ func (c *Controller) applyPreview(ctx context.Context, a *unstructured.Unstructu
 	api := c.Clients.Dynamic.Resource(Apps).Namespace(a.GetNamespace())
 	// Compare what was asked for, not the stored spec: the API server adds defaults.
 	asked := digest(desired)
+	if child == nil && !read {
+		return errors.New("the repository has not been read yet")
+	}
 	if child == nil {
 		object := &unstructured.Unstructured{Object: map[string]any{"apiVersion": Group + "/v1alpha1", "kind": "App", "spec": desired}}
 		object.SetName(entry.app)
@@ -448,7 +463,7 @@ func (c *Controller) applyPreview(ctx context.Context, a *unstructured.Unstructu
 		}
 		return nil
 	}
-	if child.GetAnnotations()[PreviewSpec] != asked {
+	if have := child.GetAnnotations(); read && (have[PreviewSpec] != asked || have[PreviewTag] != entry.tag) {
 		next := child.DeepCopy()
 		next.Object["spec"] = desired
 		annotations := next.GetAnnotations()
