@@ -1,10 +1,12 @@
 use super::state::{Failure, Key, State, Target};
 use async_trait::async_trait;
+use bytes::Bytes;
 use pingora::{
     Error, ErrorType, Result,
     http::{RequestHeader, ResponseHeader},
     prelude::{HttpPeer, ProxyHttp, Session},
 };
+use serde_json::json;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -39,6 +41,50 @@ pub(super) fn grpc_timeout(value: &str) -> Option<Duration> {
         _ => return None,
     };
     Some(Duration::from_nanos(n.saturating_mul(nanos)))
+}
+/// What a request asks of an App with the lobby on; other requests are None.
+enum Lobby {
+    /// A browser navigation, answered with the page when no target is ready.
+    Page,
+    Ready,
+    Stage,
+}
+fn lobby(request: &RequestHeader) -> Option<Lobby> {
+    let is = |name, value| request.headers.get(name).is_some_and(|v| v == value);
+    if request.method != http::Method::GET {
+        return None;
+    }
+    match request.uri.path() {
+        "/.well-known/wafl/lobby/ready" => Some(Lobby::Ready),
+        "/.well-known/wafl/lobby/stage" => Some(Lobby::Stage),
+        _ if is("sec-fetch-mode", "navigate") && is("sec-fetch-dest", "document") => {
+            Some(Lobby::Page)
+        }
+        _ => None,
+    }
+}
+async fn answer(
+    session: &mut Session,
+    status: u16,
+    headers: &[(&'static str, &str)],
+    body: Bytes,
+) -> Result<bool> {
+    let mut response = ResponseHeader::build(status, None)?;
+    response.insert_header("cache-control", "no-store")?;
+    for (name, value) in headers {
+        response.insert_header(*name, *value)?;
+    }
+    if status != 204 {
+        response.insert_header("content-length", body.len().to_string())?;
+    }
+    let end = body.is_empty();
+    session
+        .write_response_header(Box::new(response), end)
+        .await?;
+    if !end {
+        session.write_response_body(Some(body), true).await?;
+    }
+    Ok(true)
 }
 async fn reject(session: &mut Session, Failure(status, message): Failure) -> Result<bool> {
     let grpc = session
@@ -108,19 +154,47 @@ impl ProxyHttp for Http {
             };
             ctx.deadline = Instant::now().checked_add(timeout);
         }
-        let selection = self.state.target(Key::Host(host), ctx.deadline);
+        let key = Key::Host(host);
+        let lobby = lobby(session.req_header())
+            .and_then(|lobby| self.state.lobby(&key).map(|route| (lobby, route)));
+        let mut deadline = ctx.deadline;
+        match &lobby {
+            Some((Lobby::Stage, route)) => {
+                let body = json!({"stage": route.stage, "ready": !route.targets.is_empty()});
+                let headers = [("content-type", "application/json")];
+                return answer(session, 200, &headers, body.to_string().into()).await;
+            }
+            Some((Lobby::Page, _)) => {
+                let grace = Instant::now() + Duration::from_secs(1);
+                deadline = Some(deadline.map_or(grace, |d| d.min(grace)));
+            }
+            _ => {}
+        }
+        let selection = self.state.target(key, deadline);
         let target = if let Some(closed) = session.downstream_session.watch_h2_stream_close() {
             tokio::select! {result=selection=>result,_=closed=>return Ok(true)}
         } else {
             selection.await
         };
-        match target {
-            Ok(target) => {
+        match (target, lobby) {
+            (Ok(target), Some((Lobby::Ready, _))) => {
+                drop(target);
+                answer(session, 204, &[], Bytes::new()).await
+            }
+            (Err(Failure(504, _)), Some((Lobby::Page, _))) => {
+                let headers = [
+                    ("content-type", "text/html; charset=utf-8"),
+                    ("retry-after", "1"),
+                ];
+                let page = Bytes::from_static(include_bytes!("lobby.html"));
+                answer(session, 503, &headers, page).await
+            }
+            (Ok(target), _) => {
                 ctx.target = Some(target);
                 session.set_keepalive(Some(60));
                 Ok(false)
             }
-            Err(error) => reject(session, error).await,
+            (Err(error), _) => reject(session, error).await,
         }
     }
     async fn upstream_peer(

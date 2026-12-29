@@ -129,6 +129,10 @@ impl State {
         }
         Ok(route)
     }
+    /// The route, if its App asked for the lobby page.
+    pub fn lobby(&self, key: &Key) -> Option<Route> {
+        self.route(key).ok().filter(|r| r.lobby)
+    }
     fn gate(&self, route: &Route, placement: Vec<u8>) -> Result<Arc<Gate>, Failure> {
         let mut gates = self.gates.lock().unwrap();
         if let Some(g) = gates.placements.get(&placement)

@@ -37,6 +37,19 @@ TLS를 종료하는 기존 ingress 뒤에 배치할 수도 있습니다. 일반 
 
 `scaling.waiting`은 프록시 replica마다 이 App에 대해 붙잡아 두는 대기 요청 상한이고(앱 전체 합계가 아님), 넘는 요청은 HTTP 429/gRPC RESOURCE_EXHAUSTED로 거절합니다. `scaling.waitMs`는 대기 시간입니다. 프록시 capacity도 별도로 적용됩니다. gRPC deadline과 HTTP/2 stream 취소는 준비 대기에 적용합니다. 일반 TCP의 FIN은 송신 반쪽 종료일 수 있으므로 요청 취소로 간주하지 않습니다. 대기 중 데이터를 모두 메모리에 읽어 두지 않으며, TCP 양방향 전달은 반닫힘을 보존합니다.
 
+### 로비
+
+`scaling.lobby`를 켠 App에 브라우저의 페이지 탐색 요청(`GET`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`)이 오면 1초까지만 기존처럼 기다립니다. 그 안에 준비되지 않으면 기동 단계를 보여 주는 HTML을 `503`, `Cache-Control: no-store`, `Retry-After: 1`로 답하고, 페이지는 준비되면 스스로 새로고침합니다. 그 밖의 요청과 실패(429 등)는 달라지지 않습니다.
+
+페이지가 쓰는 다음 두 경로는 `scaling.lobby`를 켠 App에서만 프록시가 답합니다. 끈 App에서는 다른 경로처럼 앱으로 전달합니다.
+
+- `GET /.well-known/wafl/lobby/ready`: 위의 기동 대기를 그대로 거쳐, 준비되면 `204`를 답합니다. 실패는 일반 요청과 같습니다(`waitMs`를 넘기면 504).
+- `GET /.well-known/wafl/lobby/stage`: 현재 snapshot의 단계를 `{"stage":"preparing","ready":false}`로 즉시 답합니다. 기동을 요청하지 않습니다.
+
+브라우저는 HTTPS나 localhost에서만 `Sec-Fetch-*`를 보냅니다. 일반 HTTP 주소로 연 페이지는 로비 없이 기존처럼 기다립니다.
+
+### 연결 재사용
+
 HTTP/1 keep-alive와 HTTP/2 연결 풀을 사용합니다. 풀이 다른 실행 세대로 넘어가지 않도록 관측 gate별로 분리합니다. HTTP/gRPC와 TCP 모두 전달을 시작한 데이터를 다른 실행에 재전송하지 않습니다.
 
 ## 통계
