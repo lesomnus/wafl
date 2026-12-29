@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -519,6 +520,40 @@ func TestPreviewAliasStaysWithTheTagThatHoldsIt(t *testing.T) {
 	// even though its bundle is the same.
 	h.registry.set("preview-x_y", "")
 	check("preview-x.y", 2, map[string]string{"preview-x.y": previewActive})
+}
+
+func TestPreviewsWaitForTheFirstReadingOfANewSource(t *testing.T) {
+	h := previewFixture(t, map[string]any{"max": int64(1)})
+	h.registry.set("preview-a", single(1))
+	h.registry.set("preview-b", single(2))
+	h.round()
+	before := h.apps()["a--hello"]
+	// The new repository cannot be read. The larger max also makes room for a
+	// preview that has no App yet.
+	other, repo := registryFixture(t)
+	other.fail = 503
+	owner := h.apps()["hello"]
+	owner.Object["spec"].(map[string]any)["previews"] = map[string]any{"source": repo.base + "/" + repo.name, "max": int64(2)}
+	if _, e := h.c.Clients.Dynamic.Resource(Apps).Namespace("demo").Update(context.Background(), owner, meta.UpdateOptions{}); e != nil {
+		t.Fatal(e)
+	}
+	writes := h.writes()
+	entries := h.round()
+	if h.writes() != writes || !reflect.DeepEqual(h.apps()["a--hello"].Object, before.Object) || !slices.Equal(h.previewNames(), []string{"a--hello"}) {
+		t.Fatal("a preview was written from the old repository's table:", h.previewNames(), h.apps()["a--hello"])
+	}
+	if entries["preview-a"]["state"] != previewActive || entries["preview-b"]["state"] != previewRejected || entries["preview-b"]["message"] == nil {
+		t.Fatal("states before the first reading:", entries)
+	}
+	other.mu.Lock()
+	other.fail = 0
+	other.mu.Unlock()
+	other.set("preview-a", single(3))
+	entries = h.round()
+	spec, e := decodeApp(h.apps()["a--hello"])
+	if e != nil || spec.Manifest.Bundle.GetUrl() != repo.blob(layer(3)) || spec.Manifest.Bundle.Digest != layer(3) || len(entries) != 1 {
+		t.Fatal("the new repository was not followed:", spec, entries, e)
+	}
 }
 
 func TestPreviewAppsAreChangedOnlyThroughTheirOwner(t *testing.T) {
