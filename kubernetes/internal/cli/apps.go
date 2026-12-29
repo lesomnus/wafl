@@ -510,7 +510,8 @@ func appCommand(o *options) *cobra.Command {
 			}
 			q.Ref = nil
 			for _, p := range owner.Msg.GetStatus().GetPreviews() {
-				if (p.Alias == preview || p.Tag == preview) && p.App != "" {
+				// One preview's tag may be the alias of another; the tag wins.
+				if p.App != "" && (p.Tag == preview || p.Alias == preview && q.Ref == nil) {
 					q.Ref = &wf.AppRef{Key: &wf.AppRef_Alias{Alias: p.App}}
 				}
 			}
@@ -544,8 +545,17 @@ func appCommand(o *options) *cobra.Command {
 					return e
 				}
 			}
+			cursor = stream.Msg().Sequence
 		}
-		return stream.Err()
+		e = stream.Err()
+		if id := stream.ResponseHeader().Get("wafl-instance"); e != nil && id != "" {
+			hint := "resume with: --instance " + id
+			if cursor != 0 {
+				hint += fmt.Sprintf(" --cursor %d", cursor)
+			}
+			fmt.Fprintln(cmd.ErrOrStderr(), hint)
+		}
+		return e
 	}}
 	logs.Flags().BoolVarP(&follow, "follow", "f", false, "Follow the selected execution")
 	logs.Flags().StringVar(&instance, "instance", "", "Select an execution by ID")

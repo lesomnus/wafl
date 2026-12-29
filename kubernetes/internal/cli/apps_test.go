@@ -24,6 +24,7 @@ type appStub struct {
 	add   func(context.Context, *connect.Request[wf.AppAddRequest]) (*connect.Response[wf.App], error)
 	get   func(context.Context, *connect.Request[wf.AppGetRequest]) (*connect.Response[wf.App], error)
 	apply func(context.Context, *connect.Request[wf.AppApplyRequest]) (*connect.Response[wf.App], error)
+	tail  func(context.Context, *connect.Request[wf.AppTailRequest], *connect.ServerStream[wf.Log]) error
 }
 
 func (s *appStub) Add(c context.Context, r *connect.Request[wf.AppAddRequest]) (*connect.Response[wf.App], error) {
@@ -34,6 +35,9 @@ func (s *appStub) Get(c context.Context, r *connect.Request[wf.AppGetRequest]) (
 }
 func (s *appStub) Apply(c context.Context, r *connect.Request[wf.AppApplyRequest]) (*connect.Response[wf.App], error) {
 	return s.apply(c, r)
+}
+func (s *appStub) Tail(c context.Context, r *connect.Request[wf.AppTailRequest], out *connect.ServerStream[wf.Log]) error {
+	return s.tail(c, r, out)
 }
 
 func withoutKubernetes(t *testing.T) {
@@ -141,5 +145,66 @@ func TestPatchPreservesZerosAndOpaqueKeysAndFencesIdentity(t *testing.T) {
 	}
 	if _, exists := next.Manifest.Env["old"]; exists || next.Manifest.Env["keep"] != "present" || next.Manifest.Env["memory_bytes"] != "0042" {
 		t.Fatal("merge corrupted environment map")
+	}
+}
+func TestLogsPreviewPrefersExactTag(t *testing.T) {
+	withoutKubernetes(t)
+	a := &wf.Preview{Tag: "preview-a", Alias: "a", App: "a--hello"}
+	b := &wf.Preview{Tag: "preview-preview-a", Alias: "preview-a", App: "preview-a--hello"}
+	for _, previews := range [][]*wf.Preview{{a, b}, {b, a}} {
+		tailed := make(chan string, 1)
+		mux := http.NewServeMux()
+		mux.Handle(waflconnect.NewAppServiceHandler(&appStub{
+			get: func(context.Context, *connect.Request[wf.AppGetRequest]) (*connect.Response[wf.App], error) {
+				return connect.NewResponse(&wf.App{Status: &wf.AppStatus{Previews: previews}}), nil
+			},
+			tail: func(_ context.Context, r *connect.Request[wf.AppTailRequest], _ *connect.ServerStream[wf.Log]) error {
+				tailed <- r.Msg.Ref.GetAlias()
+				return nil
+			},
+		}))
+		server := httptest.NewServer(mux)
+		defer server.Close()
+		execute(t, server.URL, "app", "logs", "@hello", "--preview", "preview-a")
+		if app := <-tailed; app != "a--hello" {
+			t.Fatalf("read %s instead of the preview of the exact tag", app)
+		}
+	}
+}
+func TestLogsPrintHowToResumeBrokenStream(t *testing.T) {
+	withoutKubernetes(t)
+	const id = "00000000-0000-8000-8007-000000000001"
+	mux := http.NewServeMux()
+	mux.Handle(waflconnect.NewAppServiceHandler(&appStub{tail: func(_ context.Context, _ *connect.Request[wf.AppTailRequest], out *connect.ServerStream[wf.Log]) error {
+		out.ResponseHeader().Set("wafl-instance", id)
+		for _, v := range []*wf.Log{{Sequence: 41, Data: []byte("one\n")}, {Sequence: 42, Data: []byte("two\n")}} {
+			if e := out.Send(v); e != nil {
+				return e
+			}
+		}
+		return connect.NewError(connect.CodeUnavailable, fmt.Errorf("runner lost"))
+	}}))
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	stdout, e := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer stdout.Close()
+	original := os.Stdout
+	os.Stdout = stdout
+	defer func() { os.Stdout = original }()
+	var stderr bytes.Buffer
+	command := Command()
+	command.SetErr(&stderr)
+	command.SetArgs([]string{"--endpoint", server.URL, "app", "logs", "@hello"})
+	if e = command.Execute(); connect.CodeOf(e) != connect.CodeUnavailable {
+		t.Fatalf("stream error was lost: %v", e)
+	}
+	if b, e := os.ReadFile(stdout.Name()); e != nil || string(b) != "one\ntwo\n" {
+		t.Fatalf("stdout %q: %v", b, e)
+	}
+	if stderr.String() != "resume with: --instance "+id+" --cursor 42\n" {
+		t.Fatalf("stderr %q", stderr.String())
 	}
 }

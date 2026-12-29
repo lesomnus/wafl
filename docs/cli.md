@@ -131,6 +131,8 @@ wafl instance erase @jobs
 - `logs`는 보관한 기록을 출력하고 종료합니다. `-f`는 같은 인스턴스의 Stop/Start를 가로질러 새 로그를 기다립니다.
 - `--limit N`은 처음에 읽는 최근 레코드 수이며 0은 보관한 전체입니다. `--cursor N`은 sequence N 다음부터 이어 읽습니다.
 - sequence는 실행 generation이 바뀌어도 증가합니다. 너무 오래된 cursor나 버퍼를 따라잡지 못한 구독은 `OUT_OF_RANGE`로 종료합니다. cursor 0으로 남아 있는 기록부터 다시 읽을 수 있습니다.
+- `app logs --preview`는 미리보기의 태그나 별칭을 받으며, 태그가 정확히 일치하면 태그를 우선합니다.
+- `app logs`의 스트림이 오류로 끊기면 stderr에 `resume with: --instance ID --cursor N`을 출력합니다. 같은 명령에 이 옵션을 붙이면 마지막으로 출력한 레코드 다음부터 이어 읽습니다. 자동 재개는 하지 않습니다.
 - 로그 구독은 앱의 활성 요청에 포함하지 않아 유휴 회수를 막지 않습니다. Erase 또는 runner 종료 시 스트림이 종료됩니다. Ctrl-C는 CLI의 구독을 취소합니다.
 
 로그는 runner 프로세스 수명 동안만 유지합니다. 장기 로그 저장소는 아직 연결하지 않았습니다. 번들 credential 역시 추가하지 않았습니다.
