@@ -318,6 +318,15 @@ pub struct RouteView<'a> {
         'a,
         super::super::__buffa::view::RouteTargetView<'a>,
     >,
+    /// The App asked for the lobby page; see Scaling.lobby.
+    ///
+    /// Field 10: `lobby`
+    pub lobby: bool,
+    /// How far the startup is while lobby is set and there are no targets: waking,
+    /// scheduling, preparing, starting, checking or failing. Shown, never decided on.
+    ///
+    /// Field 11: `stage`
+    pub stage: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for RouteView<'a> {
@@ -396,6 +405,20 @@ impl<'a> ::buffa::MessageView<'a> for RouteView<'a> {
                 )?;
                 view.wait_ms = ::buffa::types::decode_uint64(&mut cur)?;
             }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.lobby = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.stage = ::buffa::types::borrow_str(&mut cur)?;
+            }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -453,6 +476,8 @@ impl<'a> ::buffa::MessageView<'a> for RouteView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            lobby: self.lobby,
+            stage: self.stage.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -496,6 +521,12 @@ impl<'a> ::buffa::ViewEncode<'a> for RouteView<'a> {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if self.lobby {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        if !self.stage.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.stage) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -534,6 +565,12 @@ impl<'a> ::buffa::ViewEncode<'a> for RouteView<'a> {
         for v in &self.targets {
             ::buffa::types::put_len_delimited_header(9u32, __cache.consume_next(), buf);
             v.write_to(__cache, buf);
+        }
+        if self.lobby {
+            ::buffa::types::put_bool_field(10u32, self.lobby, buf);
+        }
+        if !self.stage.is_empty() {
+            ::buffa::types::put_string_field(11u32, &self.stage, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -591,6 +628,12 @@ impl<'__a> ::serde::Serialize for RouteView<'__a> {
         }
         if !self.targets.is_empty() {
             __map.serialize_entry("targets", &*self.targets)?;
+        }
+        if self.lobby {
+            __map.serialize_entry("lobby", &self.lobby)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.stage) {
+            __map.serialize_entry("stage", self.stage)?;
         }
         __map.end()
     }
@@ -727,6 +770,21 @@ impl RouteOwnedView {
         &self,
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::RouteTargetView<'_>> {
         &self.0.reborrow().targets
+    }
+    /// The App asked for the lobby page; see Scaling.lobby.
+    ///
+    /// Field 10: `lobby`
+    #[must_use]
+    pub fn lobby(&self) -> bool {
+        self.0.reborrow().lobby
+    }
+    /// How far the startup is while lobby is set and there are no targets: waking,
+    /// scheduling, preparing, starting, checking or failing. Shown, never decided on.
+    ///
+    /// Field 11: `stage`
+    #[must_use]
+    pub fn stage(&self) -> &'_ str {
+        self.0.reborrow().stage
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<RouteView<'static>>> for RouteOwnedView {

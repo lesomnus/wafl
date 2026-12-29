@@ -422,6 +422,9 @@
                         "minimum": 0,
                         "type": "integer"
                       },
+                      "lobby": {
+                        "type": "boolean"
+                      },
                       "max": {
                         "format": "int64",
                         "minimum": 0,

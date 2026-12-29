@@ -3352,6 +3352,11 @@ pub struct ScalingView<'a> {
     pub waiting: u32,
     /// Field 8: `wait_ms`
     pub wait_ms: u64,
+    /// A browser navigation that finds no ready execution gets a page showing the
+    /// startup stages instead of waiting; other requests wait as before.
+    ///
+    /// Field 9: `lobby`
+    pub lobby: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for ScalingView<'a> {
@@ -3437,6 +3442,13 @@ impl<'a> ::buffa::MessageView<'a> for ScalingView<'a> {
                 )?;
                 view.wait_ms = ::buffa::types::decode_uint64(&mut cur)?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.lobby = ::buffa::types::decode_bool(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -3467,6 +3479,7 @@ impl<'a> ::buffa::MessageView<'a> for ScalingView<'a> {
             idle_ms: self.idle_ms,
             waiting: self.waiting,
             wait_ms: self.wait_ms,
+            lobby: self.lobby,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3502,6 +3515,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ScalingView<'a> {
         if self.wait_ms != 0u64 {
             size += 1u32 + ::buffa::types::uint64_encoded_len(self.wait_ms) as u32;
         }
+        if self.lobby {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -3536,6 +3552,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ScalingView<'a> {
         }
         if self.wait_ms != 0u64 {
             ::buffa::types::put_uint64_field(8u32, self.wait_ms, buf);
+        }
+        if self.lobby {
+            ::buffa::types::put_bool_field(9u32, self.lobby, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3605,6 +3624,9 @@ impl<'__a> ::serde::Serialize for ScalingView<'__a> {
                     "waitMs",
                     &::buffa::json_helpers::ProtoJson(&self.wait_ms),
                 )?;
+        }
+        if self.lobby {
+            __map.serialize_entry("lobby", &self.lobby)?;
         }
         __map.end()
     }
@@ -3734,6 +3756,14 @@ impl ScalingOwnedView {
     #[must_use]
     pub fn wait_ms(&self) -> u64 {
         self.0.reborrow().wait_ms
+    }
+    /// A browser navigation that finds no ready execution gets a page showing the
+    /// startup stages instead of waiting; other requests wait as before.
+    ///
+    /// Field 9: `lobby`
+    #[must_use]
+    pub fn lobby(&self) -> bool {
+        self.0.reborrow().lobby
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ScalingView<'static>>>

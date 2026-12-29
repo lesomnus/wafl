@@ -84,6 +84,8 @@ type Route struct {
 	Waiting       uint32                 `protobuf:"varint,7,opt,name=waiting" json:"waiting,omitempty"`
 	WaitMs        uint64                 `protobuf:"varint,8,opt,name=wait_ms,json=waitMs" json:"wait_ms,omitempty"`
 	Targets       []*RouteTarget         `protobuf:"bytes,9,rep,name=targets" json:"targets,omitempty"`
+	Lobby         bool                   `protobuf:"varint,10,opt,name=lobby" json:"lobby,omitempty"`
+	Stage         string                 `protobuf:"bytes,11,opt,name=stage" json:"stage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -181,6 +183,20 @@ func (x *Route) GetTargets() []*RouteTarget {
 	return nil
 }
 
+func (x *Route) GetLobby() bool {
+	if x != nil {
+		return x.Lobby
+	}
+	return false
+}
+
+func (x *Route) GetStage() string {
+	if x != nil {
+		return x.Stage
+	}
+	return ""
+}
+
 type RouteTarget struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Placement     []byte                 `protobuf:"bytes,1,opt,name=placement" json:"placement,omitempty"`
@@ -240,7 +256,7 @@ const file_wafl_routing_proto_rawDesc = "" +
 	"\x12wafl/routing.proto\x12\x04wafl\"H\n" +
 	"\aRouting\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12#\n" +
-	"\x06routes\x18\x02 \x03(\v2\v.wafl.RouteR\x06routes\"\xf5\x01\n" +
+	"\x06routes\x18\x02 \x03(\v2\v.wafl.RouteR\x06routes\"\xa1\x02\n" +
 	"\x05Route\x12\x10\n" +
 	"\x03app\x18\x01 \x01(\fR\x03app\x12\x16\n" +
 	"\x06tenant\x18\x02 \x01(\tR\x06tenant\x12\x14\n" +
@@ -250,7 +266,10 @@ const file_wafl_routing_proto_rawDesc = "" +
 	"\tsuspended\x18\x06 \x01(\bR\tsuspended\x12\x18\n" +
 	"\awaiting\x18\a \x01(\rR\awaiting\x12\x17\n" +
 	"\await_ms\x18\b \x01(\x04R\x06waitMs\x12+\n" +
-	"\atargets\x18\t \x03(\v2\x11.wafl.RouteTargetR\atargets\"E\n" +
+	"\atargets\x18\t \x03(\v2\x11.wafl.RouteTargetR\atargets\x12\x14\n" +
+	"\x05lobby\x18\n" +
+	" \x01(\bR\x05lobby\x12\x14\n" +
+	"\x05stage\x18\v \x01(\tR\x05stage\"E\n" +
 	"\vRouteTarget\x12\x1c\n" +
 	"\tplacement\x18\x01 \x01(\fR\tplacement\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddressB*Z#github.com/lesomnus/wafl/proto/wafl\x92\x03\x02\b\x02b\beditionsp\xe8\a"

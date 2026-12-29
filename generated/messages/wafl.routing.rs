@@ -231,6 +231,25 @@ pub struct Route {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub targets: ::buffa::alloc::vec::Vec<RouteTarget>,
+    /// The App asked for the lobby page; see Scaling.lobby.
+    ///
+    /// Field 10: `lobby`
+    #[serde(
+        rename = "lobby",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub lobby: bool,
+    /// How far the startup is while lobby is set and there are no targets: waking,
+    /// scheduling, preparing, starting, checking or failing. Shown, never decided on.
+    ///
+    /// Field 11: `stage`
+    #[serde(
+        rename = "stage",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub stage: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -247,6 +266,8 @@ impl ::core::fmt::Debug for Route {
             .field("waiting", &self.waiting)
             .field("wait_ms", &self.wait_ms)
             .field("targets", &self.targets)
+            .field("lobby", &self.lobby)
+            .field("stage", &self.stage)
             .finish()
     }
 }
@@ -307,6 +328,12 @@ impl ::buffa::Message for Route {
                 += 1u32 + ::buffa::encoding::varint_len(inner_size as u64) as u32
                     + inner_size;
         }
+        if self.lobby {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
+        if !self.stage.is_empty() {
+            size += 1u32 + ::buffa::types::string_encoded_len(&self.stage) as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -344,6 +371,12 @@ impl ::buffa::Message for Route {
         for v in &self.targets {
             ::buffa::types::put_len_delimited_header(9u32, __cache.consume_next(), buf);
             v.write_to(__cache, buf);
+        }
+        if self.lobby {
+            ::buffa::types::put_bool_field(10u32, self.lobby, buf);
+        }
+        if !self.stage.is_empty() {
+            ::buffa::types::put_string_field(11u32, &self.stage, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -423,6 +456,20 @@ impl ::buffa::Message for Route {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.targets.push(elem);
             }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.lobby = ::buffa::types::decode_bool(buf)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.stage, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -440,6 +487,8 @@ impl ::buffa::Message for Route {
         self.waiting = 0u32;
         self.wait_ms = 0u64;
         self.targets.clear();
+        self.lobby = false;
+        self.stage.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
