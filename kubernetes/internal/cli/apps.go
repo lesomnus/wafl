@@ -510,7 +510,8 @@ func appCommand(o *options) *cobra.Command {
 			}
 			q.Ref = nil
 			for _, p := range owner.Msg.GetStatus().GetPreviews() {
-				if (p.Alias == preview || p.Tag == preview) && p.App != "" {
+				// One preview's tag may be the alias of another; the tag wins.
+				if p.App != "" && (p.Tag == preview || p.Alias == preview && q.Ref == nil) {
 					q.Ref = &wf.AppRef{Key: &wf.AppRef_Alias{Alias: p.App}}
 				}
 			}
