@@ -42,6 +42,8 @@ struct Mock {
     calls: AtomicUsize,
     /// App whose waiting registrations are refused as a full activation queue.
     refused: Option<Vec<u8>>,
+    /// Statuses that fail the next Wakes, last first.
+    failures: Mutex<Vec<StatusCode>>,
 }
 async fn routes(State(s): State<Arc<Mock>>) -> (StatusCode, Json<Value>) {
     if !s.available.load(Ordering::SeqCst) {
@@ -52,8 +54,11 @@ async fn routes(State(s): State<Arc<Mock>>) -> (StatusCode, Json<Value>) {
         Json(serde_json::to_value(&*s.routes.lock().unwrap()).unwrap()),
     )
 }
-async fn wake(State(s): State<Arc<Mock>>, Json(body): Json<Value>) -> Json<Value> {
+async fn wake(State(s): State<Arc<Mock>>, Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
     s.wakes.fetch_add(1, Ordering::SeqCst);
+    if let Some(status) = s.failures.lock().unwrap().pop() {
+        return (status, Json(json!({})));
+    }
     let app = STANDARD
         .decode(body["ref"]["id"].as_str().unwrap())
         .unwrap();
@@ -68,7 +73,7 @@ async fn wake(State(s): State<Arc<Mock>>, Json(body): Json<Value>) -> Json<Value
             }
         }
     });
-    Json(json!({}))
+    (StatusCode::OK, Json(json!({})))
 }
 async fn traffic(
     State(s): State<Arc<Mock>>,
@@ -252,6 +257,7 @@ async fn pingora_cold_http_pool_generations_tcp_drain_and_staleness() {
         wakes: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
         refused: None,
+        failures: Mutex::default(),
     });
     let backend_state = s.clone();
     let connections = Arc::new(AtomicUsize::new(0));
@@ -731,6 +737,7 @@ async fn cold_start_burst_shares_one_waiting_observer() {
         wakes: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
         refused: Some(refused.clone()),
+        failures: Mutex::default(),
     });
     let control = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", control.local_addr().unwrap());
@@ -888,4 +895,92 @@ async fn cold_start_burst_shares_one_waiting_observer() {
     .await;
     // Final gates leave the listing after the linger, without any answer.
     until(async || gates(&burst).await.is_empty()).await;
+}
+
+// A failed Wake leaves the cold-start request waiting for the next one; only a
+// definitive refusal ends it before its deadline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cold_start_outlives_a_failed_wake() {
+    let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = backend.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        let router = Router::new().route("/", get(|| async { "ok" }));
+        axum::serve(backend, router).await.unwrap();
+    });
+    let app = id(10, 9);
+    let s = Arc::new(Mock {
+        routes: Mutex::new(Routing {
+            version: 1,
+            routes: vec![Route {
+                app: app.clone(),
+                tenant: "default".into(),
+                hosts: vec!["wake.test".into()],
+                protocol: "http".into(),
+                wait_ms: 10_000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        targets: HashMap::from([(
+            app,
+            RouteTarget {
+                placement: id(11, 9),
+                address,
+                ..Default::default()
+            },
+        )]),
+        observations: Mutex::default(),
+        available: AtomicBool::new(true),
+        wakes: AtomicUsize::new(0),
+        calls: AtomicUsize::new(0),
+        refused: None,
+        failures: Mutex::new(vec![StatusCode::SERVICE_UNAVAILABLE, StatusCode::NOT_FOUND]),
+    });
+    let control = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", control.local_addr().unwrap());
+    let router = Router::new()
+        .route("/proxy", get(routes))
+        .route("/wafl.AppService/Wake", post(wake))
+        .route("/wafl.TrafficService/{method}", post(traffic))
+        .with_state(s.clone());
+    tokio::spawn(async move { axum::serve(control, router).await.unwrap() });
+    let (listen, health, control_listen) = (free(), free(), free());
+    let _proxy = Proxy(
+        Command::new(env!("CARGO_BIN_EXE_wafl"))
+            .args(["serve", "proxy", "--http-only", "--controller", &origin])
+            .args(["--listen", &listen.to_string()])
+            .args(["--health", &health.to_string()])
+            .args(["--control", &control_listen.to_string()])
+            .env("RUST_LOG", "error")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap(),
+    );
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap();
+    until(async || {
+        client
+            .get(format!("http://{health}/health"))
+            .send()
+            .await
+            .is_ok_and(|r| r.status() == 200)
+    })
+    .await;
+    let request = async || {
+        client
+            .get(format!("http://{listen}/"))
+            .header("host", "wake.test")
+            .send()
+            .await
+            .unwrap()
+            .status()
+    };
+    assert_eq!(request().await, 503);
+    assert_eq!(s.wakes.load(Ordering::SeqCst), 1);
+    assert_eq!(request().await, 200);
+    assert_eq!(s.wakes.load(Ordering::SeqCst), 3);
 }

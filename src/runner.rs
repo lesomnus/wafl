@@ -14,7 +14,7 @@ use crate::{
 use anyhow::{Result, anyhow};
 use connectrpc::ConnectError;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     net::SocketAddr,
     sync::{
         Arc, Mutex,
@@ -46,6 +46,8 @@ struct Registry {
 #[derive(Default)]
 struct Entries {
     sealed: BTreeSet<[u8; 16]>,
+    /// Sealed IDs, oldest first.
+    seals: VecDeque<[u8; 16]>,
     instances: BTreeMap<[u8; 16], Arc<Execution>>,
     pending: BTreeMap<[u8; 16], Pending>,
     aliases: BTreeMap<String, [u8; 16]>,
@@ -533,6 +535,8 @@ impl Runner {
     pub fn session(&self) -> [u8; 16] {
         self.0.session
     }
+    /// Remembers the latest `tombstones` seals. A late Add of a forgotten ID is
+    /// admitted again; refusing new seals would block cleanup for good.
     pub fn seal(&self, id: &[u8]) -> Result<(), ConnectError> {
         let id: [u8; 16] = <[u8; 16]>::try_from(id)
             .ok()
@@ -542,12 +546,13 @@ impl Runner {
         if entries.sealed.contains(&id) {
             return Ok(());
         }
-        if entries.sealed.len() >= self.0.admission.limits.tombstones {
-            return Err(ConnectError::resource_exhausted(
-                "runner tombstone capacity reached",
-            ));
+        if entries.seals.len() >= self.0.admission.limits.tombstones.max(1)
+            && let Some(oldest) = entries.seals.pop_front()
+        {
+            entries.sealed.remove(&oldest);
         }
         entries.sealed.insert(id);
+        entries.seals.push_back(id);
         Ok(())
     }
     pub fn drain_timeout(&self) -> Duration {

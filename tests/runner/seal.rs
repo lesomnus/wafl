@@ -57,20 +57,33 @@ async fn seal_fences_delayed_add_and_survives_erase_with_bounded_capacity() {
     let b = app("committed", "socket");
     let path = root.path().join("b.tar.gz");
     std::fs::write(&path, b.bundle()).unwrap();
-    let request = b.request(reqwest::Url::from_file_path(path).unwrap().to_string());
-    let value = runner.add(request.clone()).await.unwrap();
+    let committed = b.request(reqwest::Url::from_file_path(path).unwrap().to_string());
+    let value = runner.add(committed.clone()).await.unwrap();
     runner.seal(&value.id).unwrap();
     runner.erase(&value.id).await.unwrap();
     assert_eq!(
-        runner.add(request).await.unwrap_err().code,
+        runner.add(committed.clone()).await.unwrap_err().code,
         connectrpc::ErrorCode::FailedPrecondition
     );
     runner.seal(&key).unwrap();
     assert_eq!(runner.status().usage.tombstones, 2);
-    assert_eq!(
-        runner.seal(&paydirt::mint(7)).unwrap_err().code,
-        connectrpc::ErrorCode::ResourceExhausted
-    );
+    // Over the limit the oldest seal is forgotten, even if sealed again since.
+    let c = app("third", "socket");
+    let path = root.path().join("c.tar.gz");
+    std::fs::write(&path, c.bundle()).unwrap();
+    let third = c.request(reqwest::Url::from_file_path(path).unwrap().to_string());
+    runner.seal(&c.id).unwrap();
+    assert_eq!(runner.status().usage.tombstones, 2);
+    for request in [third, committed] {
+        assert_eq!(
+            runner.add(request).await.unwrap_err().code,
+            connectrpc::ErrorCode::FailedPrecondition
+        );
+    }
+    let path = root.path().join("a.tar.gz");
+    std::fs::write(&path, a.bundle()).unwrap();
+    let forgotten = a.request(reqwest::Url::from_file_path(path).unwrap().to_string());
+    assert_eq!(runner.add(forgotten).await.unwrap().id, key);
     assert_eq!(
         call(
             &runner,

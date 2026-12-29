@@ -32,7 +32,7 @@ TLS를 종료하는 기존 ingress 뒤에 배치할 수도 있습니다. 일반 
 
 1. 프록시는 controller의 `GET /proxy`에서 `Routing` protobuf JSON 전체 snapshot을 250ms 간격으로 받습니다. App ID, tenant, hostname/port, 후보 placement와 endpoint만 포함합니다. 환경 변수·Secret·번들은 포함하지 않습니다.
 2. HTTP는 Host/`:authority`, 일반 TCP는 수신 포트로 App을 고릅니다. 준비된 실행이 있으면 placement의 `TrafficService.Add` 등록을 확인하고 직접 전달합니다. 정상 경로의 각 요청마다 controller RPC를 호출하지 않습니다.
-3. 실행이 없으면 대기 요청을 프록시 메모리의 App별 대기열에 둡니다. 대기열이 비어 있을 때 들어온 첫 요청만 App을 지정한 `TrafficService.Add`로 대기 관측을 하나 등록하고, 이후 요청은 그 관측을 함께 씁니다. 등록이 저장된 뒤 `AppService.Wake`를 호출합니다. Wake는 0→1 기동 요청을 중복 방지하며 고정 0개 App은 기동하지 않습니다. 요청 본문과 TCP 데이터는 프록시에 남습니다.
+3. 실행이 없으면 대기 요청을 프록시 메모리의 App별 대기열에 둡니다. 대기열이 비어 있을 때 들어온 첫 요청만 App을 지정한 `TrafficService.Add`로 대기 관측을 하나 등록하고, 이후 요청은 그 관측을 함께 씁니다. 등록이 저장된 뒤 `AppService.Wake`를 호출합니다. Wake는 0→1 기동 요청을 중복 방지하며 고정 0개 App은 기동하지 않습니다. Wake가 시간 초과·연결 오류·5xx로 실패하면 요청을 유지한 채 약 1초 간격으로 다시 호출하고, `waitMs`까지 실행이 준비되지 않으면 504로 끝냅니다. App 없음·중단 같은 확정적 거절(400/401/403/404)은 바로 503으로 끝냅니다. 요청 본문과 TCP 데이터는 프록시에 남습니다.
 4. 준비된 endpoint가 snapshot에 나타나면 placement 관측을 등록한 뒤 전달합니다. 대기 관측은 마지막 대기 요청이 끝날 때(전달, 취소, 시간 초과) 종료합니다. 그 뒤에 들어온 cold-start 요청은 새 대기 관측을 등록합니다. 기다리는 동안 App ID가 바뀌면 새 App에 요청을 넘기지 않습니다.
 
 `scaling.waiting`은 프록시 replica마다 이 App에 대해 붙잡아 두는 대기 요청 상한이고(앱 전체 합계가 아님), 넘는 요청은 HTTP 429/gRPC RESOURCE_EXHAUSTED로 거절합니다. `scaling.waitMs`는 대기 시간입니다. 프록시 capacity도 별도로 적용됩니다. gRPC deadline과 HTTP/2 stream 취소는 준비 대기에 적용합니다. 일반 TCP의 FIN은 송신 반쪽 종료일 수 있으므로 요청 취소로 간주하지 않습니다. 대기 중 데이터를 모두 메모리에 읽어 두지 않으며, TCP 양방향 전달은 반닫힘을 보존합니다.

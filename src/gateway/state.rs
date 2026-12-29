@@ -1,5 +1,5 @@
 use super::{
-    control::Control,
+    control::{Control, Rejected},
     traffic::{Admission, Gate, Join, Waiting},
 };
 use crate::proto::wafl::{App, Route, RouteTarget, Routing};
@@ -244,14 +244,21 @@ impl State {
                         }
                     }
                     if wake.elapsed() >= Duration::from_secs(1) {
-                        self.control
+                        if let Err(error) = self
+                            .control
                             .rpc::<App>(
                                 "AppService/Wake",
                                 &route.tenant,
                                 &json!({"ref":{"id":STANDARD.encode(&route.app)}}),
                             )
                             .await
-                            .map_err(|_| Failure(503, "App activation unavailable"))?;
+                        {
+                            log::warn!("App {} wake: {error}", STANDARD.encode(&route.app));
+                            // Anything but a definitive refusal may pass before the deadline.
+                            if let Some(Rejected(400 | 401 | 403 | 404, _)) = error.downcast_ref() {
+                                return Err(Failure(503, "App activation unavailable"));
+                            }
+                        }
                         wake = Instant::now();
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;
