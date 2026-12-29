@@ -984,3 +984,179 @@ async fn cold_start_outlives_a_failed_wake() {
     assert_eq!(request().await, 200);
     assert_eq!(s.wakes.load(Ordering::SeqCst), 3);
 }
+
+// An App with the lobby on answers browser navigations with the page after the
+// grace and serves the paths the page reads; everything else is as without it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lobby_answers_navigations_during_cold_start() {
+    const READY: &str = "/.well-known/wafl/lobby/ready";
+    const STAGE: &str = "/.well-known/wafl/lobby/stage";
+    let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = RouteTarget {
+        placement: id(11, 10),
+        address: backend.local_addr().unwrap().to_string(),
+        ..Default::default()
+    };
+    tokio::spawn(async move {
+        let echo = async |uri: http::Uri| uri.path().to_owned();
+        axum::serve(backend, Router::new().fallback(echo))
+            .await
+            .unwrap();
+    });
+    let s = Arc::new(Mock {
+        routes: Mutex::new(Routing {
+            version: 1,
+            routes: vec![
+                Route {
+                    app: id(10, 10),
+                    tenant: "default".into(),
+                    hosts: vec!["lobby.test".into()],
+                    protocol: "http".into(),
+                    wait_ms: 2000,
+                    lobby: true,
+                    stage: "preparing".into(),
+                    ..Default::default()
+                },
+                Route {
+                    app: id(10, 11),
+                    tenant: "default".into(),
+                    hosts: vec!["plain.test".into()],
+                    protocol: "http".into(),
+                    wait_ms: 2000,
+                    targets: vec![RouteTarget {
+                        placement: id(11, 11),
+                        ..target.clone()
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }),
+        // Wake never makes a target appear; the test releases it.
+        targets: HashMap::new(),
+        observations: Mutex::default(),
+        available: AtomicBool::new(true),
+        wakes: AtomicUsize::new(0),
+        calls: AtomicUsize::new(0),
+        refused: None,
+        failures: Mutex::default(),
+    });
+    let control = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", control.local_addr().unwrap());
+    let router = Router::new()
+        .route("/proxy", get(routes))
+        .route("/wafl.AppService/Wake", post(wake))
+        .route("/wafl.TrafficService/{method}", post(traffic))
+        .with_state(s.clone());
+    tokio::spawn(async move { axum::serve(control, router).await.unwrap() });
+    let (listen, health, control_listen) = (free(), free(), free());
+    let _proxy = Proxy(
+        Command::new(env!("CARGO_BIN_EXE_wafl"))
+            .args(["serve", "proxy", "--http-only", "--controller", &origin])
+            .args(["--listen", &listen.to_string()])
+            .args(["--health", &health.to_string()])
+            .args(["--control", &control_listen.to_string()])
+            .env("RUST_LOG", "error")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap(),
+    );
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    until(async || {
+        client
+            .get(format!("http://{health}/health"))
+            .send()
+            .await
+            .is_ok_and(|r| r.status() == 200)
+    })
+    .await;
+    let request = |host: &str, path: &str| {
+        client
+            .get(format!("http://{listen}{path}"))
+            .header("host", host)
+    };
+    let navigate = || {
+        request("lobby.test", "/page")
+            .header("sec-fetch-mode", "navigate")
+            .header("sec-fetch-dest", "document")
+    };
+
+    let response = request("lobby.test", STAGE).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"stage":"preparing","ready":false})
+    );
+    assert_eq!(s.wakes.load(Ordering::SeqCst), 0);
+
+    // The page after the grace, over HTTP/2 too; others wait for waitMs.
+    let (mut h2, connection) = h2::client::handshake(TcpStream::connect(listen).await.unwrap())
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+    let page = http::Request::get("http://lobby.test/page")
+        .header("sec-fetch-mode", "navigate")
+        .header("sec-fetch-dest", "document")
+        .body(())
+        .unwrap();
+    let start = std::time::Instant::now();
+    let timed = async |request: reqwest::RequestBuilder| {
+        let response = request.send().await.unwrap();
+        (response, start.elapsed())
+    };
+    let (page, (lobby, grace), (fetch, fetched), (ready, waited)) = tokio::join!(
+        h2.send_request(page, true).unwrap().0,
+        timed(navigate()),
+        timed(request("lobby.test", "/page").header("sec-fetch-mode", "cors")),
+        timed(request("lobby.test", READY)),
+    );
+    assert_eq!(lobby.status(), 503);
+    assert_eq!(lobby.headers()["content-type"], "text/html; charset=utf-8");
+    assert_eq!(lobby.headers()["cache-control"], "no-store");
+    assert_eq!(lobby.headers()["retry-after"], "1");
+    let lobby = lobby.text().await.unwrap();
+    assert!(lobby.contains("/.well-known/wafl/lobby/"));
+    let (page, mut stream) = page.unwrap().into_parts();
+    assert_eq!(page.status, 503);
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.data().await {
+        body.extend_from_slice(&chunk.unwrap());
+    }
+    assert_eq!(body, lobby.as_bytes());
+    let (second, limit) = (Duration::from_secs(1), Duration::from_secs(2));
+    assert!((second..limit).contains(&grace), "{grace:?}");
+    assert!(fetch.status() == 504 && ready.status() == 504);
+    assert!(fetched >= limit && waited >= limit);
+
+    // A target within the grace takes the navigation; `ready` is not forwarded.
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        s.routes.lock().unwrap().routes[0].targets = vec![target];
+    };
+    let (page, ready, ()) = tokio::join!(
+        navigate().send(),
+        request("lobby.test", READY).send(),
+        release
+    );
+    let (page, ready) = (page.unwrap(), ready.unwrap());
+    assert_eq!(page.status(), 200);
+    assert_eq!(page.text().await.unwrap(), "/page");
+    assert_eq!(ready.status(), 204);
+    assert_eq!(ready.headers()["cache-control"], "no-store");
+    let stage = request("lobby.test", STAGE).send().await.unwrap();
+    assert_eq!(stage.json::<Value>().await.unwrap()["ready"], true);
+
+    // Without the lobby the paths belong to the App.
+    for path in [READY, STAGE] {
+        let response = request("plain.test", path).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.text().await.unwrap(), path);
+    }
+}

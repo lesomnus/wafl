@@ -35,7 +35,7 @@ wafl app logs -f @hello --preview pr-12
 | --- | --- |
 | 번들 | 태그가 가리키는 manifest의 번들 layer (`<source>/v2/<name>/blobs/<digest>`와 그 digest) |
 | `manifest`의 env·memory·port·소켓, `readiness`, `rollout` | 원래 App에서 물려받습니다 |
-| `scaling` | `min: 0`, `max: 1` 고정. `target`과 대기·유휴 시간은 원래 App에 `scaling`이 있으면 그 값 |
+| `scaling` | `min: 0`, `max: 1` 고정. `target`과 대기·유휴 시간, [`lobby`](autoscaling.md#로비-페이지)는 원래 App에 `scaling`이 있으면 그 값 |
 | `secrets` | **물려받지 않습니다.** `previews.secrets`만 받습니다 |
 
 원래 App의 설정을 바꾸면 다음 조정에서 미리보기에도 반영됩니다. 미리보기 App은 `wafl app patch`나 `erase`로 직접 바꿀 수 없습니다(`failed_precondition`). 원래 App의 `previews`나 레지스트리 태그를 바꿉니다. 원래 App을 지우면 미리보기도 함께 지워집니다.

@@ -420,7 +420,7 @@ func previewSpec(spec *wf.App, repo repository, entry *previewEntry) (map[string
 	// One execution at most, and none while nobody is looking.
 	scaling := &wf.Scaling{Max: 1}
 	if s := spec.Scaling; s != nil {
-		scaling.Target, scaling.UpMs, scaling.DownMs, scaling.IdleMs, scaling.Waiting, scaling.WaitMs = s.Target, s.UpMs, s.DownMs, s.IdleMs, s.Waiting, s.WaitMs
+		scaling.Target, scaling.UpMs, scaling.DownMs, scaling.IdleMs, scaling.Waiting, scaling.WaitMs, scaling.Lobby = s.Target, s.UpMs, s.DownMs, s.IdleMs, s.Waiting, s.WaitMs, s.Lobby
 	}
 	child := &wf.App{Name: spec.Name, Domain: entry.domain, Manifest: manifest, Scaling: scaling, Readiness: spec.Readiness, Rollout: spec.Rollout, Secrets: spec.Previews.Secrets}
 	return appSpec(child)

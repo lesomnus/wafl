@@ -23,6 +23,11 @@ message Route {
   uint32 waiting = 7;
   uint64 wait_ms = 8;
   repeated RouteTarget targets = 9;
+  // The App asked for the lobby page; see Scaling.lobby.
+  bool lobby = 10;
+  // How far the startup is while lobby is set and there are no targets: waking,
+  // scheduling, preparing, starting, checking or failing. Shown, never decided on.
+  string stage = 11;
 }
 message RouteTarget {
   bytes placement = 1;

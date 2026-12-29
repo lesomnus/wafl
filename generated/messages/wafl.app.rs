@@ -2240,6 +2240,16 @@ pub struct Scaling {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
     pub wait_ms: u64,
+    /// A browser navigation that finds no ready execution gets a page showing the
+    /// startup stages instead of waiting; other requests wait as before.
+    ///
+    /// Field 9: `lobby`
+    #[serde(
+        rename = "lobby",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub lobby: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2255,6 +2265,7 @@ impl ::core::fmt::Debug for Scaling {
             .field("idle_ms", &self.idle_ms)
             .field("waiting", &self.waiting)
             .field("wait_ms", &self.wait_ms)
+            .field("lobby", &self.lobby)
             .finish()
     }
 }
@@ -2307,6 +2318,9 @@ impl ::buffa::Message for Scaling {
         if self.wait_ms != 0u64 {
             size += 1u32 + ::buffa::types::uint64_encoded_len(self.wait_ms) as u32;
         }
+        if self.lobby {
+            size += 1u32 + ::buffa::types::BOOL_ENCODED_LEN as u32;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u32;
         size
     }
@@ -2340,6 +2354,9 @@ impl ::buffa::Message for Scaling {
         }
         if self.wait_ms != 0u64 {
             ::buffa::types::put_uint64_field(8u32, self.wait_ms, buf);
+        }
+        if self.lobby {
+            ::buffa::types::put_bool_field(9u32, self.lobby, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2410,6 +2427,13 @@ impl ::buffa::Message for Scaling {
                 )?;
                 self.wait_ms = ::buffa::types::decode_uint64(buf)?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.lobby = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2426,6 +2450,7 @@ impl ::buffa::Message for Scaling {
         self.idle_ms = 0u64;
         self.waiting = 0u32;
         self.wait_ms = 0u64;
+        self.lobby = false;
         self.__buffa_unknown_fields.clear();
     }
 }

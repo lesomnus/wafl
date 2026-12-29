@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<noscript><meta http-equiv="refresh" content="2"></noscript>
+<title>Starting…</title>
+<style>
+:root { color-scheme: light dark; --fg: #1f2328; --dim: #6e7781; --bad: #b42318; --bg: #fff; }
+@media (prefers-color-scheme: dark) {
+  :root { --fg: #e6edf3; --dim: #8b949e; --bad: #ff8a7a; --bg: #0d1117; }
+}
+body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+  font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+main { padding: 24px; min-width: 240px; }
+h1 { margin: 0; font-size: 20px; font-weight: 600; }
+p { margin: 4px 0 0; color: var(--dim); font-variant-numeric: tabular-nums; }
+ol { margin: 20px 0 0; padding: 0; list-style: none; color: var(--dim); }
+li { padding: 3px 0; }
+li::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 12px;
+  border-radius: 50%; border: 1px solid currentColor; box-sizing: border-box; }
+li.done::before, li.now::before { background: currentColor; }
+li.now { color: var(--fg); font-weight: 600; }
+li.now::before { animation: pulse 1.2s ease-in-out infinite alternate; }
+li.bad { color: var(--bad); }
+@keyframes pulse { to { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { li.now::before { animation: none; } }
+button { margin-top: 20px; padding: 6px 14px; font: inherit; }
+</style>
+</head>
+<body>
+<main>
+<h1 id="title" role="status">Starting…</h1>
+<p id="elapsed"></p>
+<ol id="stages"></ol>
+<button id="retry" hidden></button>
+</main>
+<script>
+const ko = navigator.language.toLowerCase().startsWith('ko');
+const text = ko ? {
+  title: '앱을 시작하고 있습니다', failed: '앱을 시작하지 못했습니다', retry: '다시 시도',
+  elapsed: s => `${s}초 경과`, failing: '기동 실패, 재시도 중',
+  stages: ['깨우는 중', '자리 배정 중', '번들 준비 중', '기동 중', '준비 확인 중'],
+} : {
+  title: 'Starting the app', failed: 'The app could not be started', retry: 'Retry',
+  elapsed: s => `${s}s elapsed`, failing: 'Startup failed, retrying',
+  stages: ['Waking up', 'Finding a runner', 'Preparing the bundle', 'Starting', 'Checking readiness'],
+};
+const order = ['waking', 'scheduling', 'preparing', 'starting', 'checking'];
+const $ = id => document.getElementById(id);
+const base = '/.well-known/wafl/lobby/';
+let over = false;
+
+document.documentElement.lang = ko ? 'ko' : 'en';
+document.title = $('title').textContent = text.title;
+$('retry').textContent = text.retry;
+$('retry').onclick = () => location.reload();
+$('stages').append(...order.map(() => document.createElement('li')));
+
+function show(stage) {
+  const failing = stage === 'failing';
+  const now = Math.max(0, order.indexOf(failing ? 'starting' : stage));
+  [...$('stages').children].forEach((li, i) => {
+    li.textContent = failing && i === now ? text.failing : text.stages[i];
+    li.className = i < now ? 'done' : i > now ? '' : failing ? 'now bad' : 'now';
+  });
+}
+function tick() {
+  $('elapsed').textContent = text.elapsed(Math.floor(performance.now() / 1000));
+}
+function finish(ok) {
+  if (over) return;
+  over = true;
+  clearInterval(polling);
+  clearInterval(ticking);
+  if (ok) return location.reload();
+  document.title = $('title').textContent = text.failed;
+  $('stages').hidden = true;
+  $('retry').hidden = false;
+}
+async function poll() {
+  try {
+    const { stage, ready } = await (await fetch(base + 'stage', { cache: 'no-store' })).json();
+    if (over) return;
+    if (ready) finish(true); else show(stage);
+  } catch {} // Only for display; `ready` decides.
+}
+
+show('waking');
+tick();
+const ticking = setInterval(tick, 1000);
+const polling = setInterval(poll, 500);
+fetch(base + 'ready', { cache: 'no-store' }).then(r => finish(r.ok), () => finish(false));
+</script>
+</body>
+</html>

@@ -715,6 +715,7 @@ type Scaling struct {
 	IdleMs        uint64                 `protobuf:"varint,6,opt,name=idle_ms,json=idleMs" json:"idle_ms,omitempty"`
 	Waiting       uint32                 `protobuf:"varint,7,opt,name=waiting" json:"waiting,omitempty"`
 	WaitMs        uint64                 `protobuf:"varint,8,opt,name=wait_ms,json=waitMs" json:"wait_ms,omitempty"`
+	Lobby         bool                   `protobuf:"varint,9,opt,name=lobby" json:"lobby,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -803,6 +804,13 @@ func (x *Scaling) GetWaitMs() uint64 {
 		return x.WaitMs
 	}
 	return 0
+}
+
+func (x *Scaling) GetLobby() bool {
+	if x != nil {
+		return x.Lobby
+	}
+	return false
 }
 
 type ScaleState struct {
@@ -1012,7 +1020,7 @@ const file_wafl_app_proto_rawDesc = "" +
 	"\aRollout\x12\x14\n" +
 	"\x05surge\x18\x01 \x01(\rR\x05surge\x12 \n" +
 	"\vunavailable\x18\x02 \x01(\rR\vunavailable\x12\x19\n" +
-	"\bdrain_ms\x18\x03 \x01(\x04R\adrainMs\"\xbf\x01\n" +
+	"\bdrain_ms\x18\x03 \x01(\x04R\adrainMs\"\xd5\x01\n" +
 	"\aScaling\x12\x10\n" +
 	"\x03min\x18\x01 \x01(\rR\x03min\x12\x10\n" +
 	"\x03max\x18\x02 \x01(\rR\x03max\x12\x16\n" +
@@ -1021,7 +1029,8 @@ const file_wafl_app_proto_rawDesc = "" +
 	"\adown_ms\x18\x05 \x01(\x04R\x06downMs\x12\x17\n" +
 	"\aidle_ms\x18\x06 \x01(\x04R\x06idleMs\x12\x18\n" +
 	"\awaiting\x18\a \x01(\rR\awaiting\x12\x17\n" +
-	"\await_ms\x18\b \x01(\x04R\x06waitMs\"\xcc\x02\n" +
+	"\await_ms\x18\b \x01(\x04R\x06waitMs\x12\x14\n" +
+	"\x05lobby\x18\t \x01(\bR\x05lobby\"\xcc\x02\n" +
 	"\n" +
 	"ScaleState\x12\x18\n" +
 	"\adesired\x18\x01 \x01(\rR\adesired\x12\x16\n" +
